@@ -455,6 +455,17 @@ fn a_fixed_amount_is_sent_as_a_string() {
 }
 
 #[test]
+fn a_field_that_takes_nothing_has_no_flag() {
+    let (api, machine) = api(|_| Reply::ok(json!({})));
+    assert_eq!(machine.run_with(&["customers", "create", "--name", "A", "--field-data", "{}"], &KEY).code, 2);
+    assert!(api.requests().is_empty());
+    let out = machine.run_with(&["customers", "create", "--data", r#"{"name":"A","data":{}}"#], &KEY);
+    assert_eq!(out.code, 0, "{out:?}");
+    let body: Value = serde_json::from_str(&api.requests()[0].body).unwrap();
+    assert_eq!(body, json!({ "name": "A", "data": {} }));
+}
+
+#[test]
 fn api_refuses_event_streams() {
     let (api, machine) = api(|_| Reply::ok(json!({})));
     for (path, instead) in [("/v1/webhooks/events", "use `hsrcpay webhooks listen`"), ("/v1/payments/pmt_1/events", "")]

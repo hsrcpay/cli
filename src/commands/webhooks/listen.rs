@@ -16,7 +16,8 @@ struct Args {
 
 pub fn command() -> Command {
     let about = "Forward webhook events to your app while you develop, signed like real deliveries";
-    router::command::<Args>(about).long_about(format!("{about}.\n\nEvents that happen while the stream reconnects are not forwarded."))
+    let gap = "Events that happen while the stream reconnects are not forwarded.";
+    router::command::<Args>(about).long_about(format!("{about}.\n\n{gap}"))
 }
 
 pub async fn run(matches: &ArgMatches, ctx: &Context) -> Result<(), CliError> {

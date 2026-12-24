@@ -39,8 +39,8 @@ fn document() -> Value {
                     { "type": "string" }, { "type": "array", "items": { "enum": ["on", "off"] } } ] } },
                 { "name": "since", "in": "query", "schema": {} } ] },
             "post": { "operationId": "createThing", "summary": "Create a thing",
-                "description": "Makes one (core shape). The **200** envelope is a DTO. Reserved. System actor only here. \
-                    Or the actor's default. It\u{2019}s kept.",
+                "description": "Makes one (core shape) for you (or the actor\u{2019}s default). The **200** envelope is \
+                    a DTO. Reserved. System actor only here. It\u{2019}s kept.",
                 "requestBody": request(&body), "responses": answer } },
         "/v1/shapes": { "post": { "operationId": "shape", "requestBody": request(&shapes) } },
         "/v1/open": { "post": { "operationId": "open", "requestBody": request(&open) } },
@@ -70,7 +70,7 @@ fn a_small_document() {
     assert_eq!(field("listThings", "since")["type"], "string");
 
     let create = &catalog["createThing"];
-    assert_eq!(create["description"], "Makes one. It's kept.");
+    assert_eq!(create["description"], "Makes one for you. It's kept.");
     assert_eq!(create["returns"], json!({ "": ["id", "plan", "plan.name"] }));
     assert!(create.get("open").is_none());
     assert_eq!(field("createThing", "name")["required"], true);

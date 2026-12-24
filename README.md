@@ -138,10 +138,8 @@ Every operation must have a command or a reason in `src/api/catalog/left_out.rs`
 
 ### Regenerate the catalog
 
-`src/api/catalog/operations.json` comes from the public OpenAPI document:
-
-The document (`v1.json`, OpenAPI) is the one the API reference at [hsrcpay.com](https://hsrcpay.com) is made from. It
-is not part of this repository.
+`src/api/catalog/operations.json` is made from `v1.json`, the public OpenAPI document behind the API reference at
+[hsrcpay.com](https://hsrcpay.com). The document is not part of this repository.
 
 ```sh
 cargo run --example update-catalog -- <path to v1.json>

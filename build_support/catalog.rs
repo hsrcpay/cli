@@ -14,9 +14,8 @@ const STREAMS: [&str; 3] = ["streamCheckoutSessionEventsByToken", "streamPayment
 const EXPORTS: [&str; 1] = ["exportReport"];
 const UNRELEASED: &str = "Not available yet.";
 /// Help that says more than the document does: operation, field, help.
-const HELP: [(&str, &str, &str); 3] = [
+const HELP: [(&str, &str, &str); 2] = [
     ("searchAccountResources", "query", "At least 3 characters"),
-    ("createCustomer", "data", "Takes only an empty object; put your own values in --metadata"),
     (
         "createWebhook",
         "enabled_events",
@@ -24,8 +23,9 @@ const HELP: [(&str, &str, &str); 3] = [
     ),
 ];
 /// Sentences about the insides of the server, which mean nothing on a command line.
-const INTERNAL: [&str; 6] =
-    ["**200**", "DTO", "envelope", "JSON numbers/strings are coerced", "System actor only", "actor's default"];
+const INTERNAL: [&str; 5] = ["**200**", "DTO", "envelope", "JSON numbers/strings are coerced", "System actor only"];
+/// Remarks of the same kind inside a sentence that is kept.
+const REMARKS: [&str; 2] = [" (core shape)", " (or the actor's default)"];
 
 /// The catalog file: one operation on a line, so that one can be read without the others.
 pub fn generate(document: &Value) -> Result<String, String> {
@@ -366,9 +366,10 @@ fn squash(text: &str) -> String {
     text.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect()
 }
 
-/// ASCII punctuation, and no sentence about the server's insides.
+/// ASCII punctuation, and nothing about the server's insides.
 fn clean(text: &str) -> String {
-    let text = text.replace(['\u{2013}', '\u{2014}'], "-").replace('\u{2019}', "'").replace(" (core shape)", "");
+    let text = text.replace(['\u{2013}', '\u{2014}'], "-").replace('\u{2019}', "'");
+    let text = REMARKS.iter().fold(text, |text, remark| text.replace(remark, ""));
     let internal = |sentence: &str| {
         sentence.trim().trim_end_matches('.') == "Reserved" || INTERNAL.iter().any(|mark| sentence.contains(mark))
     };

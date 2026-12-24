@@ -23,8 +23,9 @@ const RESERVED: [&str; 12] = [
     "yes",
 ];
 
-/// Fields that only shape the answer for the dashboard.
-const HIDDEN: [&str; 1] = ["include_payment_provider_details"];
+/// Fields without a flag, which `--data` or `api` still send: one only shapes the answer for the dashboard, and `data`
+/// of a customer takes nothing but an empty object.
+const HIDDEN: [&str; 2] = ["data", "include_payment_provider_details"];
 
 /// Path segments whose `{id}` is the id of something else.
 const ID_OF: [(&str, &str); 1] = [("transactions", "payment")];
