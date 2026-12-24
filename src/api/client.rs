@@ -1,0 +1,259 @@
+//! The one way to the API: [`ApiClient::call`].
+
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, SystemTime};
+
+use reqwest::{Method, Url};
+use serde_json::Value;
+
+use super::answer::{Answer, ApiError};
+use super::pending::{POLL, Pending};
+use super::transport::{Refusal, Wire};
+use super::url::ApiUrl;
+use super::{guard, links};
+use crate::auth::pkce::random_token;
+use crate::auth::refresh::TokenSource;
+use crate::clock::Clock;
+use crate::error::CliError;
+use crate::output::sanitize;
+use crate::secret::Secret;
+use crate::terminal::Terminal;
+
+/// What a command asks of the API.
+#[derive(Clone, Debug)]
+pub struct Request {
+    pub method: Method,
+    /// Path with its query, already percent encoded: `/v1/payments?limit=1`.
+    pub target: String,
+    pub body: Option<Value>,
+    /// For a POST; a random one is made when absent.
+    pub idempotency_key: Option<String>,
+    /// What this does, for the person: `Refund payment pmt_1`.
+    pub action: String,
+}
+
+impl Request {
+    pub fn get(target: impl Into<String>, action: impl Into<String>) -> Self {
+        Self { method: Method::GET, target: target.into(), body: None, idempotency_key: None, action: action.into() }
+    }
+}
+
+pub enum Auth {
+    Key(Secret),
+    Login(Arc<TokenSource>),
+}
+
+/// How the person wants writes and links handled.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Options {
+    pub live: bool,
+    pub yes: bool,
+    pub no_browser: bool,
+}
+
+pub struct ApiClient {
+    pub http: reqwest::Client,
+    pub api: ApiUrl,
+    pub auth: Auth,
+    pub options: Options,
+    pub terminal: Arc<dyn Terminal>,
+    pub clock: Arc<dyn Clock>,
+    /// Origin of the dashboard, where approval links may be opened.
+    pub dashboard: Option<String>,
+    /// Id and name of the resolved account, shown before a live write.
+    pub account_label: Arc<OnceLock<(String, String)>>,
+}
+
+/// The HTTP client of every request: no redirects, so credentials stay on the address they were meant for.
+pub fn http_client(api: &ApiUrl) -> Result<reqwest::Client, CliError> {
+    let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+    let mut builder = reqwest::Client::builder()
+        .user_agent(format!("hsrcpay-cli/{} ({os}; {arch})", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(60))
+        .redirect(reqwest::redirect::Policy::none());
+    // A proxy would see plain http.
+    if api.loopback() {
+        builder = builder.no_proxy();
+    }
+    builder.build().map_err(|error| CliError::failed("tls_unavailable", format!("Cannot set up HTTPS: {error}")))
+}
+
+/// 1 to 255 visible ASCII characters.
+pub fn valid_idempotency_key(key: &str) -> bool {
+    (1..=255).contains(&key.len()) && key.bytes().all(|b| b.is_ascii_graphic())
+}
+
+impl ApiClient {
+    /// Sends `request` with everything around it: the confirmation of a live write, retries, token refresh, and the
+    /// wait for an approval or a permission.
+    pub async fn call(&self, request: Request) -> Result<Answer, CliError> {
+        let url = self.api.join(&request.target)?;
+        if let Some(key) = &request.idempotency_key
+            && !valid_idempotency_key(key)
+        {
+            let message = "An idempotency key is 1 to 255 visible ASCII characters";
+            return Err(CliError::usage("invalid_idempotency_key", message));
+        }
+        if ![Method::GET, Method::HEAD, Method::OPTIONS].contains(&request.method) {
+            self.check_write(&request, &url)?;
+        }
+        let idempotency_key = match request.idempotency_key {
+            None if request.method == Method::POST => Some(random_token()?),
+            given => given,
+        };
+        let body = match &request.body {
+            Some(body) => Some(serde_json::to_vec(body).map_err(|e| CliError::failed("internal", e.to_string()))?),
+            None => None,
+        };
+        let wire = Wire { method: request.method, url, body, idempotency_key };
+
+        match self.send_authorized(&wire).await {
+            Ok(answer) => Ok(answer),
+            Err(Refusal::Fatal(error)) => Err(*error),
+            Err(Refusal::Api(error)) => match Pending::of(&error) {
+                Some(pending) => self.wait(&wire, pending).await,
+                None => Err(self.api_failure(&wire, &error)),
+            },
+        }
+    }
+
+    /// The guards of a write. Without `--live` nothing may name a live account; with it the person confirms.
+    fn check_write(&self, request: &Request, url: &Url) -> Result<(), CliError> {
+        let named = guard::named_accounts(url, request.body.as_ref());
+        if !self.options.live {
+            // A key decides its own mode. A sign-in reaches both, so the account id decides.
+            if matches!(self.auth, Auth::Login(_)) && named.iter().any(|id| !id.contains("test_")) {
+                return Err(CliError::usage(
+                    "live_flag_required",
+                    "This names a live account; pass --live to change it",
+                ));
+            }
+            return Ok(());
+        }
+        if self.options.yes {
+            return Ok(());
+        }
+        if !self.terminal.interactive() {
+            return Err(CliError::usage(
+                "confirmation_required",
+                "A live change needs a confirmation; pass --yes when there is no terminal. Nothing was sent.",
+            ));
+        }
+        let account = match (named.first(), self.account_label.get()) {
+            (Some(id), Some((known, name))) if id == known => format!("{name} ({id})"),
+            (Some(id), _) => id.clone(),
+            (None, Some((id, name))) => format!("{name} ({id})"),
+            (None, None) => match self.auth {
+                Auth::Key(_) => "the account of your API key".to_owned(),
+                Auth::Login(_) => "not named in the request".to_owned(),
+            },
+        };
+        let amount = guard::amount(request.body.as_ref()).map(|a| sanitize::line(&a));
+        let question = guard::question(&sanitize::line(&request.action), &sanitize::line(&account), amount.as_deref());
+        if guard::is_yes(&self.terminal.ask(&question)?) {
+            Ok(())
+        } else {
+            Err(CliError::failed("cancelled", "Cancelled. Nothing was sent."))
+        }
+    }
+
+    /// Adds the credential; with a sign-in a 401 is answered by one refresh.
+    async fn send_authorized(&self, wire: &Wire) -> Result<Answer, Refusal> {
+        match &self.auth {
+            Auth::Key(key) => self.send(wire, key).await,
+            Auth::Login(tokens) => {
+                let token = tokens.access_token(None).await?;
+                match self.send(wire, &token).await {
+                    Err(Refusal::Api(error)) if error.status == 401 => {
+                        let token = tokens.access_token(Some(&token)).await?;
+                        self.send(wire, &token).await
+                    }
+                    other => other,
+                }
+            }
+        }
+    }
+
+    /// Without a terminal: exit 3 with the link. With one: show the link and send the same request until it passes.
+    async fn wait(&self, wire: &Wire, mut pending: Pending) -> Result<Answer, CliError> {
+        if !self.terminal.interactive() {
+            return Err(pending.refusal("to decide, then run the same command again."));
+        }
+        let mut deadline = self.show(&pending);
+        loop {
+            self.clock.sleep(POLL).await;
+            let error = match self.send_authorized(wire).await {
+                Ok(answer) => return Ok(answer),
+                Err(Refusal::Fatal(error)) => return Err(*error),
+                Err(Refusal::Api(error)) => error,
+            };
+            match Pending::of(&error) {
+                Some(next) if pending.same_as(&next) => {}
+                // A new approval for the same request means the old one ran out.
+                Some(next @ Pending::Approval { .. }) if matches!(pending, Pending::Approval { .. }) => {
+                    return Err(next.refusal("to decide; the earlier link expired."));
+                }
+                Some(next) => {
+                    pending = next;
+                    deadline = self.show(&pending);
+                    continue;
+                }
+                // Too many requests at once; the next round asks again.
+                None if error.status == 429 => {}
+                None => return Err(self.api_failure(wire, &error)),
+            }
+            if self.clock.now() >= deadline {
+                return Err(pending.refusal("to decide, then run the command again: the wait ran out."));
+            }
+        }
+    }
+
+    /// Prints the link, opens it when it leads to the dashboard, and returns until when to wait.
+    fn show(&self, pending: &Pending) -> SystemTime {
+        self.terminal.note(&pending.what());
+        match links::safe(pending.url()) {
+            Some(url) => {
+                let host = url.host_str().unwrap_or_default();
+                self.terminal.note(&format!("Open this link (on {host}):\n  {url}"));
+                if !self.options.no_browser && links::may_open(&url, self.dashboard.as_deref()) {
+                    self.terminal.open(url.as_str());
+                }
+            }
+            None => self.terminal.note("The server sent a link that is not safe to open; use the dashboard."),
+        }
+        self.terminal.note("Waiting (Ctrl-C to stop)...");
+        pending.deadline(self.clock.now())
+    }
+
+    pub(super) fn api_failure(&self, wire: &Wire, error: &ApiError) -> CliError {
+        let message = match error.code.as_str() {
+            "approval_denied" => "You refused this request, so it did not run.".to_owned(),
+            _ if error.status == 401 && matches!(self.auth, Auth::Key(_)) => {
+                format!("The API key was refused: {} (HTTP 401)", error.message)
+            }
+            _ => format!("{} (HTTP {}, {})", error.message, error.status, error.code),
+        };
+        let mut failure = CliError::failed(error.code.clone(), message)
+            .with("status", error.status)
+            .with("param", error.param.clone())
+            .with("request_id", error.request_id.clone());
+        // A conflict is often about the key itself.
+        if error.status == 409 {
+            failure = failure.with("idempotency_key", wire.idempotency_key.clone());
+        }
+        failure
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idempotency_keys_are_visible_ascii() {
+        assert!(valid_idempotency_key("refund-1"));
+        assert!(!valid_idempotency_key("") && !valid_idempotency_key("a b") && !valid_idempotency_key("é"));
+        assert!(!valid_idempotency_key(&"a".repeat(256)));
+    }
+}

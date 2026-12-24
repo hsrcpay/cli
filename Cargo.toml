@@ -2,21 +2,41 @@
 name = "hsrcpay-cli"
 version = "0.0.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.89"
 description = "Command line tool for HSRCPay"
 repository = "https://github.com/hsrcpay/cli"
 homepage = "https://hsrcpay.com"
 publish = false
+
+[lib]
+path = "src/lib.rs"
 
 [[bin]]
 name = "hsrcpay"
 path = "src/main.rs"
 
 [dependencies]
+aws-lc-rs = "1"
+base64 = "0.23"
 clap = { version = "4.6", features = ["derive"] }
 clap_complete = { version = "4.6", features = ["unstable-dynamic"] }
-hsrcpay = "1"
-tokio = { version = "1.44", features = ["macros", "rt-multi-thread"] }
+dirs = "7"
+keyring = "4.2"
+open = "5"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "system-proxy"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+time = { version = "0.3", features = ["parsing"] }
+tokio = { version = "1.44", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+
+[dev-dependencies]
+reqwest = { version = "0.13", default-features = false }
+tempfile = "3"
 
 [lints.rust]
 unsafe_code = "forbid"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unwrap_used = "deny"
