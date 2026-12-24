@@ -4,19 +4,30 @@ How a release reaches the package stores, and what the owner sets up once. No se
 
 ## How it works
 
-1. A tag `v<version>` makes `release.yml` build a draft release: the archives for six targets, `.deb` and `.rpm` for
-   amd64 and arm64, `install.sh` and `SHA256SUMS`.
-2. A person publishes the release.
-3. `publish.yml` sends it to each store whose repository variable is `true`. It uses the release files, checks them
-   against `SHA256SUMS` and builds nothing.
+1. Every push to `main` runs `release-please.yml`. It keeps one release pull request with the next version (in
+   `Cargo.toml`, `Cargo.lock` and `.release-please-manifest.json`) and its `CHANGELOG.md` entry.
+2. Merging that pull request makes the tag `v<version>` and a draft release, and starts `release.yml` on the tag.
+3. `release.yml` builds the archives for six targets, `.deb` and `.rpm` for amd64 and arm64, `install.sh` and
+   `SHA256SUMS`, adds them to the draft, publishes it and starts `publish.yml`.
+4. `publish.yml` sends the release to each store whose repository variable is `true`. It uses the release files,
+   checks them against `SHA256SUMS` and builds nothing.
 
+- Versions come from [Conventional Commits](https://www.conventionalcommits.org) (a squash merge takes the title of
+  its pull request): `fix`, `perf`, `revert` and `docs` make a patch, `feat` a minor. A breaking change makes a minor
+  below 1.0.0 and a major from then on.
+- release-please writes `CHANGELOG.md`. Never edit it by hand.
+- CI does not start by itself on the release pull request, because `GITHUB_TOKEN` made it. Close and reopen the pull
+  request to run it.
+- A tag `v<version>` that a person pushes goes through steps 3 and 4 too. It must match `Cargo.toml`; set the same
+  version in `.release-please-manifest.json`, or release-please does not know of it.
+- To redo a release that failed before it was published: `gh workflow run release.yml --ref v<version>`.
 - A store gets nothing until its variable is `true` (GitHub: Settings, Secrets and variables, Actions, Variables).
 - Prereleases go to no store.
 - A published release is locked (immutable releases, below). Fix a bad one with a new version, never by replacing a
   file: `SHA256SUMS` lies next to the files it checks.
 - Every job can run again: a version that is there already counts as done. Homebrew and Scoop never go back to an
   older version.
-- To send a release that is published already (the first one, or after a fix):
+- To send a release that is published already (after a fix, or when `publish.yml` did not start):
   `gh workflow run publish.yml -f tag=v<version>`. This needs `publish.yml` on the default branch.
 - The package files come from `packaging/dist.py` (Python 3, standard library). Its tests:
   `python3 -m unittest discover --start-directory packaging`.
@@ -31,11 +42,12 @@ How a release reaches the package stores, and what the owner sets up once. No se
 
 The `.deb`, `.rpm` and `install.sh` files need no setup: they are release files.
 
-## The first release, in order
+## The first release to the stores, in order
 
 1. Merge to `main`. Protect the releases (below).
 2. Set up Homebrew, Scoop and winget, with their variables. Leave `PUBLISH_NPM` and `PUBLISH_CRATES` unset.
-3. Push the tag, wait for the draft, check it, publish it. CI sends it to those three stores.
+3. Send the latest published release to the stores just set up: `gh workflow run publish.yml -f tag=v<version>`. A
+   store that has it already is left as it is.
 4. winget: sign the CLA on the pull request.
 5. npm and crates.io: publish the first version by hand.
 6. crates.io: add the trusted publisher and set the variable.
@@ -46,11 +58,15 @@ The `.deb`, `.rpm` and `install.sh` files need no setup: they are release files.
 The store jobs run in the environment `stores`. These rules say who and which ref can reach it.
 
 1. Settings, Environments, New environment `stores`. Deployment branches and tags: "Selected branches and tags", add
-   branch `main` and tag `v*`. Recommended: a required reviewer (free for public repositories).
+   branch `main` and tag `v*`. Anyone with write access can make a `v*` tag on any commit and so pass this
+   rule. Optional: a required reviewer (free for public repositories) closes that gap, but each release then waits
+   for an approval before it goes to a store.
 2. Settings, Rules, Rulesets: a branch ruleset for `main` (pull request required, no force push) and a tag ruleset
-   for `v*` (restrict creations, updates and deletions; bypass for the people who release). Without the tag rule,
-   anyone with write access passes step 1 by tagging any commit.
+   for `v*` (restrict updates and deletions only; restricting creations would block the tag that release-please
+   makes).
 3. Settings, General, Releases: turn on immutable releases. A published release then keeps its files and its tag.
+4. Settings, Actions, General, Workflow permissions: turn on "Allow GitHub Actions to create and approve pull
+   requests", in the organization first and then in the repository. Without it there is no release pull request.
 
 The secrets belong to the environment, not to the repository.
 
@@ -76,7 +92,8 @@ reaches the tap and nothing else. Run it again to replace the key.
 
 GitHub ties the key to the `gh` sign-in that made it: `gh auth logout`, or removing "GitHub CLI" from your authorized
 apps, deletes it from the tap, and the next release fails at the checkout of the tap. Then run the script again.
-Before each release, see that the key is there: `gh repo deploy-key list --repo hsrcpay/homebrew-tap`.
+Before you merge a release pull request, see that the key is there:
+`gh repo deploy-key list --repo hsrcpay/homebrew-tap`.
 (GitHub does not say whether the automatic token refresh of gh 2.108 and newer keeps the key.)
 
 First and later releases: CI writes `Formula/hsrcpay.rb`.
@@ -107,7 +124,7 @@ Set up and first release (needs Node 22.14 or newer, npm 11.15 or newer and Pyth
 
 1. Use the npm organization `hsrcpay` (it exists). The account needs the right to publish new packages there, and
    two-factor authentication.
-2. Publish the GitHub release, then from a checkout of its tag:
+2. From a checkout of the tag of a published release:
 
    ```sh
    npm login
