@@ -110,6 +110,8 @@ class DeployKey(unittest.TestCase):
                 "variable set PUBLISH_HOMEBREW",
             ],
         )
+        self.assertIn(["auth", "status", "--active", "--hostname", "github.com"], calls)
+        self.assertIn('"gh auth logout" deletes it from hsrcpay/homebrew-tap.', done.stdout)
         self.assertTrue((self.dir / "public").read_text().startswith("ssh-ed25519 "))
         add = next(call for call in calls if call[:3] == ["repo", "deploy-key", "add"])
         self.assertEqual(add[4:], ["--repo", "hsrcpay/homebrew-tap", "--title", "hsrcpay/cli release", "--allow-write"])
@@ -172,6 +174,7 @@ class DeployKey(unittest.TestCase):
             environment={"deployment_branch_policy": LIMITED}, policies=BOTH, keys=keys, fail=["repo deploy-key add"]
         )
         self.assertEqual(done.returncode, 1)
+        self.assertIn("organization hsrcpay, Settings, Member privileges, Deploy keys, Enabled.", done.stderr)
         # The old key stays, and no variable is set.
         self.assertEqual(
             self.changes(calls), ["secret set TAP_DEPLOY_KEY", "key add", "secret delete TAP_DEPLOY_KEY"]

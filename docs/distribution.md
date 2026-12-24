@@ -59,7 +59,11 @@ The secrets belong to the environment, not to the repository.
 `brew install hsrcpay/tap/hsrcpay`, from our tap `hsrcpay/homebrew-tap`. The formula installs the released archives
 for macOS and Linux (arm64 and x86_64). The full name also tells Homebrew 6 to trust this formula.
 
-Set up, from a checkout, with your own signed-in `gh` (admin of both repositories):
+First, as an owner of the organization `hsrcpay`: Settings, Member privileges, Deploy keys: "Enabled", Save. GitHub
+turns this off in new organizations; turning it off later also disables the keys that exist.
+You need `gh` (`brew install gh`, then `gh auth login`) and admin rights in both repositories.
+
+Then set up, from a checkout:
 
 ```sh
 bash packaging/deploy-key.sh homebrew
@@ -68,7 +72,12 @@ bash packaging/deploy-key.sh homebrew
 It makes the environment `stores` if it is missing (branch `main` and tags `v*`; it keeps rules that are there),
 makes a new SSH key, stores the private key as the secret `TAP_DEPLOY_KEY` without showing it, adds the public key to
 the tap as a deploy key with write access, deletes the key files, and sets `PUBLISH_HOMEBREW` to `true`. That key
-reaches the tap and nothing else. Run it again to replace the key. The organization must allow deploy keys.
+reaches the tap and nothing else. Run it again to replace the key.
+
+GitHub ties the key to the `gh` sign-in that made it: `gh auth logout`, or removing "GitHub CLI" from your authorized
+apps, deletes it from the tap, and the next release fails at the checkout of the tap. Then run the script again.
+Before each release, see that the key is there: `gh repo deploy-key list --repo hsrcpay/homebrew-tap`.
+(GitHub does not say whether the automatic token refresh of gh 2.108 and newer keeps the key.)
 
 First and later releases: CI writes `Formula/hsrcpay.rb`.
 
@@ -83,7 +92,8 @@ Set up: create the public repository `hsrcpay/scoop-bucket` with a README if it 
 bash packaging/deploy-key.sh scoop
 ```
 
-The same as for Homebrew, with the secret `SCOOP_DEPLOY_KEY` and the variable `PUBLISH_SCOOP`.
+The same as for Homebrew, the note on `gh auth logout` included, with the secret `SCOOP_DEPLOY_KEY` and the
+variable `PUBLISH_SCOOP`.
 
 First and later releases: CI writes `bucket/hsrcpay.json`.
 
@@ -140,8 +150,8 @@ Set up:
 4. `gh variable set PUBLISH_WINGET --repo hsrcpay/cli --body true`
 
 First release: after CI opens the pull request, that account signs Microsoft's Contributor License Agreement when the
-bot asks on the pull request (by a person allowed to sign for the company), and answers the reviewers. Later releases: CI opens the pull request; watch that it is
-merged.
+bot asks on the pull request (by a person allowed to sign for the company), and answers the reviewers. Later releases:
+CI opens the pull request; watch that it is merged.
 
 ## crates.io
 
@@ -150,8 +160,8 @@ merged.
 Set up and first release:
 
 1. Sign in on crates.io with GitHub and verify an email address.
-2. From a clean checkout of the released tag: `cargo login` (a token with the scopes `publish-new` and `change-owners`), then
-   `cargo publish --locked`.
+2. From a clean checkout of the released tag: `cargo login` (a token with the scopes `publish-new` and
+   `change-owners`), then `cargo publish --locked`.
 3. The crate belongs to the personal account that published it. So that it does not hang on one person:
    `cargo owner --add github:hsrcpay:<team> hsrcpay-cli`
 4. `cargo logout` (`cargo login` keeps the token on disk), and revoke the token on crates.io.

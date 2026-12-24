@@ -29,7 +29,7 @@ esac
 for tool in gh ssh-keygen; do
   command -v "$tool" >/dev/null 2>&1 || die "$tool is needed"
 done
-gh auth status >/dev/null 2>&1 || die "gh is not signed in: run gh auth login"
+gh auth status --active --hostname github.com >/dev/null 2>&1 || die "gh is not signed in: run gh auth login"
 gh api "repos/$target" --jq .full_name >/dev/null || die "cannot read $target; create it with a README first"
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/hsrcpay-key.XXXXXX")
@@ -100,7 +100,8 @@ ssh-keygen -q -t ed25519 -N "" -C "$title" -f "$work/key"
 gh secret set "$secret" --env "$environment" --repo "$repo" <"$work/key"
 unpaired=true
 gh repo deploy-key add "$work/key.pub" --repo "$target" --title "$title" --allow-write ||
-  die "GitHub refused the key for $target. You need admin rights there, and deploy keys must be allowed."
+  die "GitHub refused the key for $target. You need admin rights there, and the organization must allow deploy keys:" \
+    "organization ${target%%/*}, Settings, Member privileges, Deploy keys, Enabled. Then run this again."
 unpaired=false
 say "Wrote the secret $secret and added its public key to $target with write access, titled \"$title\"."
 
@@ -114,4 +115,5 @@ done
 
 gh variable set "$variable" --repo "$repo" --body true
 say "Set the variable $variable to true."
+say "The key belongs to your gh sign-in: \"gh auth logout\" deletes it from $target. Then run this script again."
 say "The private key was never shown, and its file is deleted."
