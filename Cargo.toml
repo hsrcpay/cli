@@ -1,0 +1,22 @@
+[package]
+name = "hsrcpay-cli"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Command line tool for HSRCPay"
+repository = "https://github.com/hsrcpay/cli"
+homepage = "https://hsrcpay.com"
+publish = false
+
+[[bin]]
+name = "hsrcpay"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.6", features = ["derive"] }
+clap_complete = { version = "4.6", features = ["unstable-dynamic"] }
+hsrcpay = "1"
+tokio = { version = "1.44", features = ["macros", "rt-multi-thread"] }
+
+[lints.rust]
+unsafe_code = "forbid"
