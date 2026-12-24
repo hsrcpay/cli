@@ -8,8 +8,9 @@ use reqwest::{Method, Url};
 use serde_json::Value;
 
 use super::answer::{Answer, ApiError};
+use super::form::Form;
 use super::pending::{POLL, Pending};
-use super::transport::{Refusal, Wire};
+use super::transport::{Refusal, Wire, parse_body};
 use super::url::ApiUrl;
 use super::{guard, links};
 use crate::accounts::is_sandbox_id;
@@ -95,6 +96,23 @@ impl ApiClient {
     /// Sends `request` with everything around it: the confirmation of a live write, retries, token refresh, and the
     /// wait for an approval or a permission.
     pub async fn call(&self, request: Request) -> Result<Answer, CliError> {
+        let bytes = self.run(request, None).await?;
+        Ok(Answer { body: parse_body(&bytes) })
+    }
+
+    /// Like [`Self::call`] with a `multipart/form-data` body in place of the JSON one.
+    pub async fn upload(&self, request: Request, form: &Form) -> Result<Answer, CliError> {
+        let bytes = self.run(request, Some(form.encode(&random_token()?))).await?;
+        Ok(Answer { body: parse_body(&bytes) })
+    }
+
+    /// Like [`Self::call`] for an answer that is a file.
+    pub async fn download(&self, request: Request) -> Result<Vec<u8>, CliError> {
+        self.run(request, None).await
+    }
+
+    /// `encoded` is a body that is not the request's JSON: its content type and bytes.
+    async fn run(&self, request: Request, encoded: Option<(String, Vec<u8>)>) -> Result<Vec<u8>, CliError> {
         let url = self.api.join(&request.target)?;
         if let Some(key) = &request.idempotency_key
             && !valid_idempotency_key(key)
@@ -109,11 +127,15 @@ impl ApiClient {
             None if request.method == Method::POST => Some(random_token()?),
             given => given,
         };
-        let body = match &request.body {
-            Some(body) => Some(serde_json::to_vec(body).map_err(|e| CliError::failed("internal", e.to_string()))?),
-            None => None,
+        let (content_type, body) = match (encoded, &request.body) {
+            (Some((content_type, body)), _) => (content_type, Some(body)),
+            (None, Some(body)) => {
+                let body = serde_json::to_vec(body).map_err(|e| CliError::failed("internal", e.to_string()))?;
+                ("application/json".to_owned(), Some(body))
+            }
+            (None, None) => ("application/json".to_owned(), None),
         };
-        let wire = Wire { method: request.method, url, body, idempotency_key };
+        let wire = Wire { method: request.method, url, body, content_type, idempotency_key };
 
         match self.send_authorized(&wire).await {
             Ok(answer) => Ok(answer),
@@ -185,7 +207,7 @@ impl ApiClient {
     }
 
     /// Adds the credential; with a sign-in a 401 is answered by one refresh.
-    async fn send_authorized(&self, wire: &Wire) -> Result<Answer, Refusal> {
+    async fn send_authorized(&self, wire: &Wire) -> Result<Vec<u8>, Refusal> {
         match &self.auth {
             Auth::Key(key) => self.send(wire, key).await,
             Auth::Login(tokens) => {
@@ -202,7 +224,7 @@ impl ApiClient {
     }
 
     /// Without a terminal: exit 3 with the link. With one: show the link and send the same request until it passes.
-    async fn wait(&self, wire: &Wire, mut pending: Pending) -> Result<Answer, CliError> {
+    async fn wait(&self, wire: &Wire, mut pending: Pending) -> Result<Vec<u8>, CliError> {
         if !self.terminal.interactive() {
             return Err(pending.refusal("to decide, then run the same command again."));
         }

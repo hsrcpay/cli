@@ -12,6 +12,28 @@ use crate::context::Context;
 use crate::error::CliError;
 use crate::global_args::GlobalArgs;
 
+/// A command that only calls one operation of the API catalog: its arguments, help and request come from there.
+/// `columns` choose the table columns of a list; `rows` names the list inside a single answer.
+#[macro_export]
+macro_rules! api_command {
+    ($id:literal $(, columns: [$($column:literal),* $(,)?])? $(, rows: $rows:literal)?) => {
+        pub fn command() -> clap::Command {
+            $crate::api::catalog::command($id)
+        }
+
+        pub async fn run(
+            matches: &clap::ArgMatches,
+            ctx: &$crate::context::Context,
+        ) -> Result<(), $crate::error::CliError> {
+            let display = $crate::api::catalog::Display {
+                columns: &[$($($column),*)?],
+                rows: None::<&str>$(.or(Some($rows)))?,
+            };
+            $crate::api::catalog::run($id, display, matches, ctx).await
+        }
+    };
+}
+
 pub type RunFuture<'a> = Pin<Box<dyn Future<Output = Result<(), CliError>> + 'a>>;
 
 /// A route of the generated tree.
@@ -107,9 +129,9 @@ mod tests {
     #[test]
     fn folders_are_groups_and_files_are_commands() {
         let root = root_command();
-        let accounts = root.find_subcommand("accounts").unwrap();
-        let names: Vec<_> = accounts.get_subcommands().map(Command::get_name).collect();
-        assert_eq!(names, ["get", "list", "use"]);
+        let completions = root.find_subcommand("completions").unwrap();
+        let names: Vec<_> = completions.get_subcommands().map(Command::get_name).collect();
+        assert_eq!(names, ["install", "uninstall"]);
         assert!(root.find_subcommand("login").unwrap().get_about().is_some());
     }
 

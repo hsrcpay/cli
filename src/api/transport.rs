@@ -6,7 +6,7 @@ use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue, RETRY_AFTER};
 use reqwest::{Method, Url};
 use serde_json::Value;
 
-use super::answer::{Answer, ApiError};
+use super::answer::ApiError;
 use super::client::ApiClient;
 use super::retry::{Failure, delay};
 use crate::error::{CliError, cause};
@@ -19,6 +19,8 @@ pub(super) struct Wire {
     pub method: Method,
     pub url: Url,
     pub body: Option<Vec<u8>>,
+    /// Of the body.
+    pub content_type: String,
     pub idempotency_key: Option<String>,
 }
 
@@ -43,8 +45,8 @@ pub(super) struct Failed {
 }
 
 impl ApiClient {
-    /// Sends with the retries of [`delay`].
-    pub(super) async fn send(&self, wire: &Wire, token: &Secret) -> Result<Answer, Refusal> {
+    /// Sends with the retries of [`delay`] and gives the body of a successful answer.
+    pub(super) async fn send(&self, wire: &Wire, token: &Secret) -> Result<Vec<u8>, Refusal> {
         let mut authorization = HeaderValue::from_str(&format!("Bearer {}", token.expose())).map_err(|_| {
             CliError::failed("invalid_credential", "The credential has characters a header cannot carry")
         })?;
@@ -76,13 +78,13 @@ impl ApiClient {
         })
     }
 
-    async fn attempt(&self, wire: &Wire, authorization: HeaderValue) -> Result<Answer, Failed> {
+    async fn attempt(&self, wire: &Wire, authorization: HeaderValue) -> Result<Vec<u8>, Failed> {
         let mut builder = self.http.request(wire.method.clone(), wire.url.clone()).header(AUTHORIZATION, authorization);
         if let Some(key) = &wire.idempotency_key {
             builder = builder.header(IDEMPOTENCY_HEADER, key);
         }
         if let Some(body) = &wire.body {
-            builder = builder.header(CONTENT_TYPE, "application/json").body(body.clone());
+            builder = builder.header(CONTENT_TYPE, &wire.content_type).body(body.clone());
         }
 
         let no_answer = |error: reqwest::Error| {
@@ -96,11 +98,12 @@ impl ApiClient {
             .get(RETRY_AFTER)
             .and_then(|value| value.to_str().ok()?.trim().parse().ok())
             .map(Duration::from_secs);
-        let body = parse_body(&response.bytes().await.map_err(no_answer)?);
+        let bytes = response.bytes().await.map_err(no_answer)?;
         if (200..300).contains(&status) {
-            return Ok(Answer { body });
+            return Ok(bytes.to_vec());
         }
-        Err(Failed { failure: Failure::Status(status), retry_after, outcome: Ok(ApiError::parse(status, &body)) })
+        let error = ApiError::parse(status, &parse_body(&bytes));
+        Err(Failed { failure: Failure::Status(status), retry_after, outcome: Ok(error) })
     }
 }
 
@@ -113,7 +116,7 @@ fn may_have_run_error(mut error: CliError, wire: &Wire) -> CliError {
     error.with("may_have_run", true)
 }
 
-fn parse_body(bytes: &[u8]) -> Value {
+pub(super) fn parse_body(bytes: &[u8]) -> Value {
     if bytes.is_empty() {
         return Value::Null;
     }
