@@ -8,7 +8,7 @@ use crate::store::config::OriginConfig;
 use crate::store::{blocking, credentials};
 
 pub fn command() -> Command {
-    Command::new("logout").about("Sign out and end the connection")
+    Command::default().about("Sign out and end the connection")
 }
 
 pub async fn run(_matches: &ArgMatches, ctx: &Context) -> Result<(), CliError> {

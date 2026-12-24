@@ -30,11 +30,11 @@ use crate::output::Format;
 pub async fn run(args: Vec<OsString>, env: env::Env, terminal: Arc<dyn terminal::Terminal>) -> ExitCode {
     let matches = match router::root_command().try_get_matches_from(&args) {
         Ok(matches) => matches,
-        Err(error) => return usage_exit(&error, &args),
+        Err(error) => return usage_exit(error, &args),
     };
     let global = match GlobalArgs::from_arg_matches(&matches) {
         Ok(global) => global,
-        Err(error) => return usage_exit(&error, &args),
+        Err(error) => return usage_exit(error, &args),
     };
     let format = global.output;
     let ctx = Context::new(global, env, terminal, Arc::new(clock::SystemClock));
@@ -45,16 +45,14 @@ pub async fn run(args: Vec<OsString>, env: env::Env, terminal: Arc<dyn terminal:
 }
 
 fn report(error: &CliError, format: Format) -> ExitCode {
-    eprintln!("{}", error.render(format));
+    terminal::stderr_line(&error.render(format));
     error.exit_code()
 }
 
 /// Help and version go to stdout with 0; wrong usage exits with 2, as JSON when JSON was asked for.
-fn usage_exit(error: &clap::Error, args: &[OsString]) -> ExitCode {
+fn usage_exit(error: clap::Error, args: &[OsString]) -> ExitCode {
     if error.use_stderr() && wants_json(args) {
-        let message = error.to_string();
-        let message = message.lines().next().unwrap_or_default().trim_start_matches("error: ");
-        return report(&CliError::usage("usage", message), Format::Json);
+        return report(&CliError::from(error), Format::Json);
     }
     // Printing can only fail when the stream is gone.
     let _ = error.print();

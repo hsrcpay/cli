@@ -9,7 +9,7 @@ use serde_json::Value;
 use super::answer::{Answer, ApiError};
 use super::client::ApiClient;
 use super::retry::{Failure, delay};
-use crate::error::CliError;
+use crate::error::{CliError, cause};
 use crate::secret::Secret;
 
 const IDEMPOTENCY_HEADER: &str = "Idempotency-Key";
@@ -66,9 +66,7 @@ impl ApiClient {
 
         let unknown = may_have_run && wire.method != Method::GET;
         Err(match failed.outcome {
-            Ok(error) if unknown && error.status >= 500 => {
-                may_have_run_error(self.api_failure(wire, &error), wire).into()
-            }
+            Ok(error) if unknown => may_have_run_error(self.api_failure(wire, &error), wire).into(),
             Ok(error) => Refusal::Api(error),
             Err(cause) => {
                 let message = format!("No answer from {} ({cause}).", self.api.origin());
@@ -89,7 +87,7 @@ impl ApiClient {
 
         let no_answer = |error: reqwest::Error| {
             let failure = if error.is_connect() { Failure::NotConnected } else { Failure::NoAnswer };
-            Failed { failure, retry_after: None, outcome: Err(error.without_url().to_string()) }
+            Failed { failure, retry_after: None, outcome: Err(cause(error)) }
         };
         let response = builder.send().await.map_err(no_answer)?;
         let status = response.status().as_u16();

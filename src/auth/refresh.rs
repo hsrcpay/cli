@@ -6,7 +6,7 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 
 use super::pkce::fingerprint;
-use super::tokens::{CLIENT_ID, Login, TOKEN_PATH, TokenError, request_tokens};
+use super::tokens::{CLIENT_ID, Login, TOKEN_PATH, TokenError, request_tokens, revoke};
 use crate::api::ApiUrl;
 use crate::clock::Clock;
 use crate::error::CliError;
@@ -89,7 +89,13 @@ impl TokenSource {
                 }
                 // Saved before it is used: the old refresh token is spent.
                 let saved = renewed.clone();
-                blocking(move || store.save(&origin, &saved)).await?;
+                if let Err(error) = blocking(move || store.save(&origin, &saved)).await {
+                    // Nothing keeps the new pair, so its connection ends; the save error is the one to report.
+                    let _ = revoke(&self.http, &self.api, &renewed).await;
+                    let why = error.message.trim_end_matches('.');
+                    let message = format!("The renewed sign-in could not be saved: {why}. Run `hsrcpay login` again.");
+                    return Err(CliError::failed(error.code, message));
+                }
                 Ok(renewed)
             }
             Err(TokenError::InvalidGrant) => {

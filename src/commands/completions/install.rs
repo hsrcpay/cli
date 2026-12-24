@@ -7,7 +7,7 @@ use crate::router;
 
 #[derive(clap::Args)]
 struct Args {
-    /// Default: the shell you are in
+    /// Default: your login shell (`SHELL`), PowerShell on Windows
     #[arg(long, value_enum)]
     shell: Option<Shell>,
 }
@@ -22,5 +22,11 @@ pub async fn run(matches: &ArgMatches, ctx: &Context) -> Result<(), CliError> {
     let changed = completions::install(shell, &path)?;
     let what = if changed { "Added completion to" } else { "Completion is already in" };
     ctx.terminal.note(&format!("{what} {}. Open a new shell to use it.", path.display()));
+    if cfg!(windows) && shell == Shell::Powershell {
+        ctx.terminal.note(
+            "PowerShell loads a profile only when script execution is allowed: \
+             Set-ExecutionPolicy -Scope CurrentUser RemoteSigned",
+        );
+    }
     Ok(())
 }

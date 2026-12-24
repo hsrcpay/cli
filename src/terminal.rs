@@ -2,6 +2,11 @@
 
 use std::io::{BufRead, IsTerminal, Write};
 
+/// A line on stderr. A closed stderr leaves nobody to tell, so it is not an error (`eprintln!` would panic).
+pub fn stderr_line(line: &str) {
+    let _ = writeln!(std::io::stderr(), "{line}");
+}
+
 pub trait Terminal: Send + Sync {
     /// Someone can read and answer: stdin and stderr are a terminal.
     fn interactive(&self) -> bool;
@@ -21,8 +26,7 @@ impl Terminal for SystemTerminal {
     }
 
     fn note(&self, line: &str) {
-        // A closed stderr leaves nobody to tell.
-        let _ = writeln!(std::io::stderr(), "{line}");
+        stderr_line(line);
     }
 
     fn ask(&self, question: &str) -> std::io::Result<String> {

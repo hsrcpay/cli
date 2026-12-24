@@ -42,7 +42,10 @@ fn span(content: &[u8]) -> Result<Option<(usize, usize)>, BlockError> {
 
 /// `content` with the block holding `lines`: replaced where it is, else appended.
 pub fn install(content: &[u8], lines: &[&str]) -> Result<Vec<u8>, BlockError> {
-    let eol = if find(content, b"\r\n", 0).is_some() { "\r\n" } else { "\n" };
+    // A file with mixed line breaks is taken as LF, which every shell reads.
+    let mut breaks = content.iter().enumerate().filter(|(_, byte)| **byte == b'\n').peekable();
+    let crlf = breaks.peek().is_some() && breaks.all(|(at, _)| content[..at].ends_with(b"\r"));
+    let eol = if crlf { "\r\n" } else { "\n" };
     let block = [&[BEGIN], lines, &[END]].concat().join(eol);
     let mut out = Vec::with_capacity(content.len() + block.len() + 4);
     match span(content)? {
@@ -87,12 +90,14 @@ pub fn uninstall(content: &[u8]) -> Result<Option<Vec<u8>>, BlockError> {
 mod tests {
     use super::*;
 
-    const ORIGINALS: [&[u8]; 7] = [
+    const ORIGINALS: [&[u8]; 9] = [
         b"",
         b"alias a=b\n",
         b"alias a=b",
         b"a\r\nb\r\n",
         b"a\r\nb",
+        b"a\r\nb\nc",
+        b"a\nb\r\n",
         b"\xef\xbb\xbfx\n\n\n",
         b"caf\xe9 \x00 not utf8\n",
     ];
@@ -126,6 +131,8 @@ mod tests {
     fn follows_the_line_endings_of_the_file() {
         let installed = install(b"a\r\n", &["x"]).unwrap();
         assert_eq!(installed, format!("a\r\n{BEGIN}\r\nx\r\n{END}\r\n").into_bytes());
+        let mixed = install(b"a\r\nb\n", &["x"]).unwrap();
+        assert_eq!(mixed, format!("a\r\nb\n{BEGIN}\nx\n{END}\n").into_bytes());
     }
 
     #[test]

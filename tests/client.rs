@@ -183,6 +183,88 @@ async fn waiting_ends_when_the_approval_expires_or_is_refused() {
     assert_eq!((error.exit, error.code.as_str()), (Exit::Failed, "approval_denied"));
 }
 
+/// A sign-in that chose `ac_1`, against `api`.
+fn signed_in(api: &FakeApi, live_mode: bool, person: &Arc<Person>) -> (Machine, Context) {
+    let machine = Machine::new(&api.url);
+    machine.signed_in(&Identity::with_accounts(vec![live("ac_1", "Shop")]), 600, Some("ac_1"));
+    let env = Env { api_url: Some(api.url.clone()), config_dir: Some(machine.dir.path().into()), ..Env::default() };
+    let global = GlobalArgs { live: live_mode, ..GlobalArgs::default() };
+    let ctx = Context::new(global, env, person.clone(), FastClock::new());
+    (machine, ctx)
+}
+
+fn post(target: &str, body: Value) -> Request {
+    Request { target: target.into(), body: Some(body), ..refund(Method::POST) }
+}
+
+#[tokio::test]
+async fn a_sign_in_writes_live_data_only_with_the_live_flag() {
+    let api = refusing(vec![]);
+    let (_machine, ctx) = signed_in(&api, false, &Person::away());
+    for (target, body) in [
+        ("/v1/payments/pay_1/refund", json!({})),
+        ("/v1/refunds", json!({ "account_id": "ac_test_1" })),
+        ("/v1/payments/pay_test_1/refund", json!({ "account_id": "ac_1" })),
+    ] {
+        let error = call(&ctx, post(target, body)).await.unwrap_err();
+        assert_eq!((error.exit, error.code.as_str()), (Exit::Usage, "live_flag_required"), "{target}");
+    }
+    assert!(api.requests().is_empty());
+
+    call(&ctx, post("/v1/payments/pay_test_1/refund", json!({}))).await.unwrap();
+    call(&ctx, post("/v1/refunds?sandbox_mode=true", json!({ "account_id": "ac_test_1" }))).await.unwrap();
+    assert_eq!(api.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn sandbox_data_is_not_changed_with_the_live_flag() {
+    let api = refusing(vec![]);
+    let (_machine, ctx) = signed_in(&api, true, &Person::answering("y"));
+    let error = call(&ctx, post("/v1/payments/pay_test_1/refund", json!({}))).await.unwrap_err();
+    assert_eq!((error.exit, error.code.as_str()), (Exit::Usage, "sandbox_target_with_live"));
+    assert!(api.requests().is_empty());
+}
+
+#[tokio::test]
+async fn the_live_question_names_every_account_once() {
+    let api = refusing(vec![]);
+    let person = Person::answering("n");
+    let ctx = context(&api, true, &person, &FastClock::new());
+    let body = json!({ "account_id": "ac_2", "amount": 500, "currency": "USD" });
+    call(&ctx, post("/v1/accounts/ac_1/x?account_id=ac_2", body)).await.unwrap_err();
+    let question = person.heard();
+    assert!(question.contains("Account: ac_2, ac_1\n"), "{question}");
+    assert!(question.contains("500 USD (in minor units, such as cents)"), "{question}");
+}
+
+/// Once an attempt may have run, a later refusal neither hides that nor starts a wait.
+#[tokio::test]
+async fn a_refusal_after_an_unanswered_write_says_it_may_have_run() {
+    fn conflict(_: &str) -> Reply {
+        Reply::error(409, "conflict", Value::Null)
+    }
+    for (then, code) in [(approval as fn(&str) -> Reply, "approval_required"), (conflict, "conflict")] {
+        let api = refusing(vec![unavailable, then]);
+        let (person, clock) = (Person::answering(""), FastClock::new());
+        let request = Request { idempotency_key: Some("refund-1".into()), ..refund(Method::POST) };
+        let error = call(&context(&api, false, &person, &clock), request).await.unwrap_err();
+        assert_eq!((error.exit, error.code.as_str()), (Exit::Failed, code));
+        assert_eq!(error.details["may_have_run"], true);
+        assert_eq!(error.details["idempotency_key"], "refund-1");
+        assert_eq!(api.requests().len(), 2);
+        assert_eq!(clock.slept(), [Duration::from_millis(500)]);
+        assert_eq!(person.heard(), "");
+    }
+}
+
+#[tokio::test]
+async fn every_request_pins_the_api_version() {
+    let api = refusing(vec![]);
+    let ctx = context(&api, false, &Person::away(), &FastClock::new());
+    call(&ctx, Request::get("/v1/payments", "List")).await.unwrap();
+    assert_eq!(api.requests()[0].headers["hsrcpay-version"], "2026-12-19");
+}
+
 /// A sign-in whose dashboard is the fake itself.
 #[tokio::test]
 async fn a_sign_in_opens_the_dashboard_link_and_guards_live_accounts() {

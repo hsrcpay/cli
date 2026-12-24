@@ -153,6 +153,11 @@ fn status_checks_an_api_key_with_one_call() {
     assert!(out.stdout.contains("api_key") && out.stdout.contains("sandbox"), "{out:?}");
     assert_eq!(api.requests().len(), 1);
 
+    // The key names the account, so there is no id a script could take for one.
+    let out = machine.run_with(&["status", "-o", "json"], &[("HSRCPAY_API_KEY", "sk_test_example")]);
+    assert!(out.json().get("account_id").is_none(), "{out:?}");
+    assert!(out.stderr.contains("the API key names"), "{out:?}");
+
     let out = machine.run_with(&["status", "--live"], &[("HSRCPAY_API_KEY", "sk_live_example")]);
     assert_eq!(out.code, 1);
     assert!(out.stderr.contains("The API key was refused"), "{out:?}");
@@ -215,6 +220,69 @@ fn waiting_for_a_person_without_a_terminal_exits_3() {
     let out = machine.run_with(&["accounts", "get", "ac_1"], &key);
     assert_eq!(out.code, 3);
     assert!(out.stderr.contains("/verify/cap_1"), "{out:?}");
+}
+
+/// The exit code of a run whose stderr has no reader.
+fn code_without_stderr(machine: &Machine, args: &[&str], key: Option<&str>) -> Option<i32> {
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let mut command = machine.command(args);
+    command.envs(key.map(|key| ("HSRCPAY_API_KEY", key)));
+    command.stderr(writer).status().unwrap().code()
+}
+
+#[test]
+fn a_closed_stderr_keeps_the_exit_code() {
+    let api = FakeApi::start(|_, _| Reply::ok(json!([])));
+    let machine = Machine::new(&api.url);
+    // An error, a note of a command, and a note of the output.
+    assert_eq!(code_without_stderr(&machine, &["status"], None), Some(1));
+    assert_eq!(code_without_stderr(&machine, &["status", "-o", "json"], None), Some(1));
+    assert_eq!(code_without_stderr(&machine, &["logout"], None), Some(0));
+    assert_eq!(code_without_stderr(&machine, &["accounts", "list"], Some("sk_test_example")), Some(0));
+}
+
+#[test]
+fn a_renewed_login_that_cannot_be_saved_is_ended() {
+    let identity = shop();
+    let api = identity.serve();
+    let machine = Machine::new(&api.url);
+    machine.signed_in(&identity, -10, None);
+    // The file store cannot take its lock, so it can be read and not written.
+    std::fs::create_dir(machine.dir.path().join("credentials.lock")).unwrap();
+
+    let out = machine.run(&["accounts", "list"]);
+    assert_eq!(out.code, 1, "{out:?}");
+    assert!(out.stderr.contains("The renewed sign-in could not be saved:"), "{out:?}");
+    assert!(out.stderr.contains("Run `hsrcpay login` again."), "{out:?}");
+    assert_eq!(identity.state.lock().unwrap().revoked, [refresh(2)]);
+    assert!(api.requests_to("/v1/accounts").is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_variable_that_is_not_utf8_is_refused_and_not_ignored() {
+    use std::os::unix::ffi::OsStrExt;
+    let identity = shop();
+    let api = identity.serve();
+    let machine = Machine::new(&api.url);
+    machine.signed_in(&identity, 600, Some("ac_1"));
+    let broken = std::ffi::OsStr::from_bytes(b"x\xff");
+    for (name, code) in [("HSRCPAY_API_KEY", "invalid_api_key"), ("HSRCPAY_ACCOUNT", "invalid_account")] {
+        let mut command = machine.command(&["accounts", "get", "-o", "json"]);
+        let out = Machine::finish(command.env(name, broken).spawn().unwrap());
+        assert_eq!((out.code, out.error()["code"].as_str()), (2, Some(code)), "{out:?}");
+    }
+    assert!(api.requests().is_empty());
+}
+
+#[test]
+fn json_usage_errors_say_the_whole_problem() {
+    let machine = Machine::new("http://127.0.0.1:1");
+    let out = machine.run(&["completions", "install", "--shell", "tcsh", "-o", "json"]);
+    assert_eq!(out.code, 2, "{out:?}");
+    let message = out.error()["message"].as_str().unwrap().to_owned();
+    assert!(message.starts_with("invalid value 'tcsh'") && message.contains("possible values"), "{message}");
 }
 
 #[test]

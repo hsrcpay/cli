@@ -4,7 +4,7 @@ use reqwest::Url;
 use serde_json::Value;
 
 use crate::api::{ApiUrl, links};
-use crate::error::CliError;
+use crate::error::{CliError, cause};
 
 const METADATA_PATH: &str = "/.well-known/oauth-authorization-server";
 
@@ -40,7 +40,7 @@ pub fn read(api: &ApiUrl, body: &Value) -> Option<Server> {
 
 pub async fn discover(http: &reqwest::Client, api: &ApiUrl) -> Result<Server, CliError> {
     let unreachable = |error: reqwest::Error| {
-        CliError::failed("no_answer", format!("No answer from {} ({})", api.origin(), error.without_url()))
+        CliError::failed("no_answer", format!("No answer from {} ({})", api.origin(), cause(error)))
     };
     let response = http.get(api.join(METADATA_PATH)?).send().await.map_err(unreachable)?;
     if !response.status().is_success() {

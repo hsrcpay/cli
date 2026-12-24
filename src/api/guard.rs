@@ -3,6 +3,8 @@
 use reqwest::Url;
 use serde_json::Value;
 
+use crate::accounts::is_sandbox_id;
+
 /// The accounts the request itself names: query or body `account_id`, or `/v1/accounts/{id}`.
 pub fn named_accounts(url: &Url, body: Option<&Value>) -> Vec<String> {
     let mut named: Vec<String> =
@@ -13,6 +15,16 @@ pub fn named_accounts(url: &Url, body: Option<&Value>) -> Vec<String> {
         named.extend(segments.next().filter(|id| !id.is_empty()).map(str::to_owned));
     }
     named
+}
+
+/// Whether the server runs this in the sandbox: it reads `test_` in the path or query, never the body.
+pub fn is_sandbox_target(url: &Url) -> bool {
+    url.path_segments().into_iter().flatten().any(is_sandbox_id)
+        || url.query_pairs().any(|(key, value)| match &*key {
+            "account_id" | "accountId" | "token" => is_sandbox_id(&value),
+            "sandbox_mode" | "sandboxMode" => value.eq_ignore_ascii_case("true"),
+            _ => false,
+        })
 }
 
 /// `amount currency` of the body, as sent.
@@ -30,7 +42,7 @@ pub fn amount(body: Option<&Value>) -> Option<String> {
 }
 
 pub fn question(action: &str, account: &str, amount: Option<&str>) -> String {
-    let amount = amount.map(|a| format!("\n  Amount:  {a}")).unwrap_or_default();
+    let amount = amount.map(|a| format!("\n  Amount:  {a} (in minor units, such as cents)")).unwrap_or_default();
     format!("This changes LIVE data.\n  Action:  {action}\n  Account: {account}{amount}\nGo on? [y/N] ")
 }
 
@@ -58,12 +70,30 @@ mod tests {
     }
 
     #[test]
+    fn the_sandbox_is_named_by_path_or_query() {
+        for yes in [
+            "/v1/payments/pay_test_1/refund",
+            "/v1/x?account_id=ac_test_1",
+            "/v1/x?accountId=ac_test_1",
+            "/v1/x?token=cs_test_1",
+            "/v1/x?sandbox_mode=TRUE",
+            "/v1/x?sandboxMode=true",
+        ] {
+            assert!(is_sandbox_target(&url(yes)), "{yes}");
+        }
+        for no in ["/v1/payments/pay_1/refund", "/v1/x?q=test_", "/v1/x?sandbox_mode=1", "/v1/x?sandbox_mode=false"] {
+            assert!(!is_sandbox_target(&url(no)), "{no}");
+        }
+    }
+
+    #[test]
     fn says_what_and_how_much() {
         assert_eq!(amount(Some(&json!({ "amount": 500, "currency": "USD" }))).as_deref(), Some("500 USD"));
         assert_eq!(amount(Some(&json!({ "amount": "7" }))).as_deref(), Some("7"));
         assert_eq!(amount(Some(&json!({}))), None);
         let text = question("Refund", "ac_1", Some("500 USD"));
-        assert!(text.contains("LIVE") && text.contains("Refund") && text.contains("ac_1") && text.contains("500 USD"));
+        assert!(text.contains("LIVE") && text.contains("Refund") && text.contains("ac_1"));
+        assert!(text.contains("Amount:  500 USD (in minor units, such as cents)"), "{text}");
     }
 
     #[test]

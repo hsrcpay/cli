@@ -28,8 +28,8 @@ impl Answer {
             return fields.get("data").cloned().unwrap_or(Value::Null);
         }
         let mut fields = fields.clone();
-        fields.remove("success");
-        fields.remove("message");
+        // `retain` keeps the order of the server; `remove` would swap.
+        fields.retain(|key, _| key != "success" && key != "message");
         Value::Object(fields)
     }
 

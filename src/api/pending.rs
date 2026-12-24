@@ -50,20 +50,23 @@ impl Pending {
         }
     }
 
+    /// Until when to wait: the expiry of an approval, when that is ahead of this clock by at most [`LIMIT`].
     pub fn deadline(&self, now: SystemTime) -> SystemTime {
-        if let Self::Approval { expires_at: Some(at), .. } = self
-            && let Ok(at) = OffsetDateTime::parse(at, &Rfc3339)
-        {
-            return at.into();
-        }
-        now + LIMIT
+        let left = match self {
+            Self::Approval { expires_at: Some(at), .. } => OffsetDateTime::parse(at, &Rfc3339)
+                .ok()
+                .and_then(|at| Duration::try_from(at - OffsetDateTime::from(now)).ok()),
+            _ => None,
+        };
+        // A wrong local clock or a strange date must neither end the wait at once nor overflow.
+        now + left.filter(|left| !left.is_zero() && *left <= LIMIT).unwrap_or(LIMIT)
     }
 
     /// Whether `next` waits for the same thing; a new approval id means the old one is over.
     pub fn same_as(&self, next: &Self) -> bool {
         match (self, next) {
             (Self::Approval { id: a, .. }, Self::Approval { id: b, .. }) => a == b,
-            (Self::Permission { .. }, Self::Permission { .. }) => true,
+            (Self::Permission { missing: a, .. }, Self::Permission { missing: b, .. }) => a == b,
             _ => false,
         }
     }
@@ -115,6 +118,30 @@ mod tests {
         assert_eq!(permission.deadline(UNIX_EPOCH), UNIX_EPOCH + LIMIT);
         assert!(!approval.same_as(&permission));
         assert_eq!(permission.refusal("x").details["missing"], json!(["payment.refund"]));
+    }
+
+    #[test]
+    fn a_strange_expiry_waits_the_usual_time() {
+        let now = UNIX_EPOCH + Duration::from_secs(1_767_225_600);
+        let expiring = |at: &str| {
+            let approval = Pending::Approval { url: "u".into(), id: None, expires_at: Some(at.into()) };
+            approval.deadline(now).duration_since(now).unwrap()
+        };
+        assert_eq!(expiring("2026-01-01T00:02:00Z"), Duration::from_secs(120));
+        for at in ["2026-01-01T00:00:00Z", "2025-01-01T00:00:00Z", "2030-01-01T00:00:00Z", "1000-01-01T00:00:00Z", "x"]
+        {
+            assert_eq!(expiring(at), LIMIT, "{at}");
+        }
+    }
+
+    #[test]
+    fn a_partly_granted_permission_is_a_new_wait() {
+        let permission = |missing: &[&str]| Pending::Permission {
+            url: "u".into(),
+            missing: missing.iter().map(|m| (*m).to_owned()).collect(),
+        };
+        assert!(permission(&["a", "b"]).same_as(&permission(&["a", "b"])));
+        assert!(!permission(&["a", "b"]).same_as(&permission(&["b"])));
     }
 
     #[test]

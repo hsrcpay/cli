@@ -5,7 +5,7 @@ use crate::context::Context;
 use crate::error::CliError;
 
 pub fn command() -> Command {
-    Command::new("list").about("List your accounts and their sandboxes")
+    Command::default().about("List your accounts and their sandboxes")
 }
 
 pub async fn run(_matches: &ArgMatches, ctx: &Context) -> Result<(), CliError> {

@@ -3,6 +3,7 @@
 use crate::output::Format;
 
 #[derive(Clone, Debug, Default, clap::Args)]
+#[command(next_help_heading = "Global options")]
 pub struct GlobalArgs {
     /// Work on live data; the default is the sandbox
     #[arg(long, global = true)]

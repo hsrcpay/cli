@@ -1,7 +1,7 @@
 //! The browser sign-in: authorization code with PKCE and a loopback redirect.
 
 use super::discovery::Server;
-use super::loopback::{Expected, Loopback, WAIT};
+use super::loopback::{Expected, Loopback};
 use super::pkce::{challenge, random_token};
 use super::tokens::{CLIENT_ID, Login, request_tokens};
 use crate::clock::Clock;
@@ -35,11 +35,11 @@ pub async fn sign_in(
     }
     terminal.note("Waiting for the browser (Ctrl-C to stop)...");
 
-    let code = loopback.wait(Expected { state, issuer: server.issuer.clone() }, WAIT).await?;
+    let code = loopback.wait(Expected { state, issuer: server.issuer.clone() }).await?;
     let fields = [
         ("grant_type", "authorization_code"),
         ("client_id", CLIENT_ID),
-        ("code", &code),
+        ("code", code.expose()),
         ("redirect_uri", &redirect_uri),
         ("code_verifier", &verifier),
     ];

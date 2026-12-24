@@ -33,6 +33,8 @@ pub async fn run(matches: &ArgMatches, ctx: &Context) -> Result<(), CliError> {
     // A keychain that does not answer must show before the person signs in, not after.
     let (probe, origin) = (credentials::open(kind, config.dir().to_owned()), api.origin());
     blocking(move || probe.load(&origin)).await?;
+    // So must a damaged config.json.
+    config.origin(&api.origin())?;
 
     let http = http_client(&api)?;
     let server = discovery::discover(&http, &api).await?;
@@ -48,7 +50,7 @@ pub async fn run(matches: &ArgMatches, ctx: &Context) -> Result<(), CliError> {
             return Err(error);
         }
     };
-    let account = choose_account(ctx, &config, &api).await?;
+    let account = choose_account(ctx, &config, &api).await;
 
     // The earlier connection ends only now that the new one has worked.
     if let Some(old) = old.filter(|old| old.connection_id != login.connection_id)
@@ -56,6 +58,12 @@ pub async fn run(matches: &ArgMatches, ctx: &Context) -> Result<(), CliError> {
     {
         ctx.terminal.note("The earlier sign-in could not be ended; see Connected apps in the dashboard.");
     }
+
+    let account = account.map_err(|mut error| {
+        let why = error.message.trim_end_matches('.');
+        error.message = format!("Signed in, but the accounts could not be read: {why}. Run `hsrcpay accounts use`.");
+        error
+    })?;
 
     match &account {
         Some(account) => {

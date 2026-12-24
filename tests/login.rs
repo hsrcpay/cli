@@ -4,7 +4,7 @@
 mod support;
 
 use serde_json::{Value, json};
-use support::api::{Identity, access, live, refresh, sandbox};
+use support::api::{FakeApi, Identity, Reply, access, live, refresh, sandbox};
 use support::binary::{Login, Machine};
 
 /// The browser comes back with a code.
@@ -41,6 +41,7 @@ fn a_whole_login() {
     assert_eq!(form["code"], "code_example");
     assert_eq!(hsrcpay_cli::auth::pkce::challenge(&form["code_verifier"]), challenge);
     assert!(exchange.headers["user-agent"].starts_with("hsrcpay-cli/"));
+    assert_eq!(exchange.headers["hsrcpay-version"], "2026-12-19");
 
     assert_eq!(machine.saved_login()["refresh_token"], refresh(1));
     let config = machine.origin_config();
@@ -91,7 +92,7 @@ fn a_refused_request() {
 
 #[test]
 fn a_server_without_browser_sign_in() {
-    let api = support::api::FakeApi::start(|_, _| support::api::Reply::error(404, "not_found", json!(null)));
+    let api = FakeApi::start(|_, _| Reply::error(404, "not_found", json!(null)));
     let out = Machine::new(&api.url).run(&["login", "--insecure-storage", "-o", "json"]);
     assert_eq!(out.code, 1);
     assert_eq!(out.error()["code"], "sign_in_unavailable");
@@ -108,6 +109,8 @@ fn without_a_keychain_login_explains_and_stops() {
     let out = Machine::new(&api.url).run_with(&["login", "--no-browser"], &bus);
     assert_eq!(out.code, 1, "{out:?}");
     assert!(out.stderr.contains("--insecure-storage"), "{out:?}");
+    // The reason the store could not be set up, not only that there is none.
+    assert!(!out.stderr.to_lowercase().contains("no default store"), "{out:?}");
     assert!(api.requests().is_empty());
 }
 
@@ -124,6 +127,38 @@ fn a_second_login_replaces_the_first_and_revokes_it() {
     assert_eq!(out.code, 0, "{out:?}");
     assert_eq!(machine.saved_login()["access_token"], access(2));
     assert_eq!(identity.state.lock().unwrap().revoked, [refresh(1)]);
+}
+
+#[test]
+fn the_old_login_is_revoked_when_the_accounts_cannot_be_read() {
+    let identity = Identity::with_accounts(vec![]);
+    let served = identity.clone();
+    let api = FakeApi::start(move |got, origin| match got.path() {
+        "/v1/accounts" => Reply::error(500, "internal", Value::Null),
+        _ => served.handle(got, origin),
+    });
+    let machine = Machine::new(&api.url);
+    machine.signed_in(&identity, 600, Some("ac_1"));
+
+    let login = machine.start_login();
+    approve(&login, &api.url);
+    let out = login.finish();
+    assert_eq!(out.code, 1, "{out:?}");
+    assert!(out.stderr.contains("Signed in, but the accounts could not be read:"), "{out:?}");
+    assert!(out.stderr.contains("Run `hsrcpay accounts use`."), "{out:?}");
+    assert_eq!(identity.state.lock().unwrap().revoked, [refresh(1)]);
+    assert_eq!(machine.saved_login()["refresh_token"], refresh(2));
+}
+
+#[test]
+fn a_damaged_config_stops_login_before_the_browser() {
+    let api = Identity::with_accounts(vec![]).serve();
+    let machine = Machine::new(&api.url);
+    std::fs::write(machine.dir.path().join("config.json"), "{").unwrap();
+    let out = machine.run(&["login", "--no-browser", "--insecure-storage", "-o", "json"]);
+    assert_eq!(out.code, 1, "{out:?}");
+    assert_eq!(out.error()["code"], "config_damaged");
+    assert!(api.requests().is_empty());
 }
 
 #[test]

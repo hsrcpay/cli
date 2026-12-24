@@ -87,12 +87,12 @@ pub async fn dispatch(matches: &ArgMatches, ctx: &Context) -> Result<(), CliErro
 
 /// `command()` of a hand written command whose arguments are a `#[derive(clap::Args)]` struct.
 pub fn command<A: Args>(about: &'static str) -> Command {
-    A::augment_args(Command::new("command")).about(about).long_about(None)
+    A::augment_args(Command::default()).about(about).long_about(None)
 }
 
 /// The arguments struct of a hand written command, inside its `run()`.
 pub fn args<A: FromArgMatches>(matches: &ArgMatches) -> Result<A, CliError> {
-    A::from_arg_matches(matches).map_err(|error| CliError::usage("usage", error.to_string()))
+    A::from_arg_matches(matches).map_err(CliError::from)
 }
 
 #[cfg(test)]

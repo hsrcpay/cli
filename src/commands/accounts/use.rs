@@ -10,6 +10,7 @@ use crate::router;
 #[derive(clap::Args)]
 struct Args {
     /// Account id or exact name; asked for when left out
+    #[arg(value_name = "ID|NAME")]
     id: Option<String>,
 }
 

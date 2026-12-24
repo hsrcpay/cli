@@ -3,7 +3,6 @@
 `hsrcpay`, the command line tool for [HSRCPay](https://hsrcpay.com). Works on macOS, Linux and Windows.
 
 ```sh
-cargo run -- --help
 hsrcpay login                 # sign in with your browser
 hsrcpay accounts use          # choose an account
 hsrcpay status
@@ -35,6 +34,7 @@ JSON object on stderr. Exit codes: 0 done, 1 failed, 2 wrong usage, 3 a person m
 ## Development
 
 ```sh
+cargo run -- --help
 cargo test
 cargo clippy --all-targets -- -D warnings
 ```

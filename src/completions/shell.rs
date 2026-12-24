@@ -36,6 +36,8 @@ pub struct Places {
     pub home: PathBuf,
     /// The Documents folder, which OneDrive may move.
     pub documents: Option<PathBuf>,
+    /// The first of `.bash_profile`, `.bash_login` and `.profile` that exists.
+    pub bash_login: Option<PathBuf>,
     pub zdotdir: Option<PathBuf>,
     pub xdg_config_home: Option<PathBuf>,
     /// `SHELL`.
@@ -60,26 +62,27 @@ pub fn detect(os: Os, places: &Places) -> Option<Shell> {
 }
 
 /// PowerShell 7 puts its own module folder in the path; Windows PowerShell 5 does not know it.
-fn is_powershell_7(places: &Places) -> bool {
-    places
-        .ps_module_path
-        .as_deref()
-        .is_some_and(|path| path.to_ascii_lowercase().replace('/', "\\").contains("documents\\powershell\\modules"))
+fn is_powershell_7(places: &Places, documents: &Path) -> bool {
+    let plain = |path: &str| path.replace('/', "\\").trim_end_matches('\\').to_lowercase();
+    let own = plain(&format!("{}\\PowerShell\\Modules", documents.display()));
+    places.ps_module_path.as_deref().is_some_and(|paths| paths.split(';').any(|path| plain(path) == own))
 }
 
 pub fn profile_path(shell: Shell, os: Os, places: &Places) -> PathBuf {
     let home: &Path = &places.home;
     let config = || places.xdg_config_home.clone().unwrap_or_else(|| home.join(".config"));
     match shell {
-        // macOS terminals start login shells, which read .bash_profile.
-        Shell::Bash if os == Os::MacOs => home.join(".bash_profile"),
+        // macOS terminals start login shells, which read the first of their profiles alone: making a new
+        // .bash_profile would hide an existing .profile.
+        Shell::Bash if os == Os::MacOs => places.bash_login.clone().unwrap_or_else(|| home.join(".bash_profile")),
         Shell::Bash => home.join(".bashrc"),
         Shell::Zsh => places.zdotdir.clone().unwrap_or_else(|| home.to_owned()).join(".zshrc"),
         Shell::Fish => config().join("fish").join("config.fish"),
         Shell::Powershell => {
             let folder = if os == Os::Windows {
                 let documents = places.documents.clone().unwrap_or_else(|| home.join("Documents"));
-                documents.join(if is_powershell_7(places) { "PowerShell" } else { "WindowsPowerShell" })
+                let edition = if is_powershell_7(places, &documents) { "PowerShell" } else { "WindowsPowerShell" };
+                documents.join(edition)
             } else {
                 config().join("powershell")
             };
@@ -92,7 +95,10 @@ pub fn profile_path(shell: Shell, os: Os, places: &Places) -> PathBuf {
 pub fn block_lines(shell: Shell) -> &'static [&'static str] {
     match shell {
         // `source <(...)` does not work in the bash 3.2 of macOS.
-        Shell::Bash => &[r#"command -v hsrcpay >/dev/null 2>&1 && eval "$(COMPLETE=bash hsrcpay)""#],
+        // .profile is also read by sh, which must not run this.
+        Shell::Bash => &[
+            r#"if [ -n "$BASH_VERSION" ] && command -v hsrcpay >/dev/null 2>&1; then eval "$(COMPLETE=bash hsrcpay)"; fi"#,
+        ],
         Shell::Zsh => &[
             "if command -v hsrcpay >/dev/null 2>&1; then",
             "  (( $+functions[compdef] )) || { autoload -Uz compinit && compinit }",
@@ -103,8 +109,11 @@ pub fn block_lines(shell: Shell) -> &'static [&'static str] {
         Shell::Powershell => &[
             "if (Get-Command hsrcpay -ErrorAction SilentlyContinue) {",
             r#"    $env:COMPLETE = "powershell""#,
-            "    hsrcpay | Out-String | Invoke-Expression",
-            r"    Remove-Item Env:\COMPLETE",
+            "    try {",
+            "        hsrcpay | Out-String | Invoke-Expression",
+            "    } finally {",
+            r"        Remove-Item Env:\COMPLETE",
+            "    }",
             "}",
         ],
     }
@@ -136,14 +145,23 @@ mod tests {
     }
 
     #[test]
+    fn bash_on_macos_takes_the_login_profile_that_exists() {
+        let existing = Places { bash_login: Some("/h/.profile".into()), ..places() };
+        assert_eq!(profile_path(Shell::Bash, Os::MacOs, &existing), Path::new("/h/.profile"));
+        assert_eq!(profile_path(Shell::Bash, Os::Linux, &existing), Path::new("/h/.bashrc"));
+    }
+
+    #[test]
     fn both_powershell_editions_on_windows() {
         let profile = "Microsoft.PowerShell_profile.ps1";
-        let old = Places { documents: Some("/docs".into()), ..places() };
-        let expected = Path::new("/docs").join("WindowsPowerShell").join(profile);
+        let documents = r"C:\U\OneDrive\Documents";
+        let other = r"C:\U\Documents\PowerShell\Modules;C:\x\WindowsPowerShell\v1.0\Modules";
+        let old = Places { documents: Some(documents.into()), ps_module_path: Some(other.into()), ..places() };
+        let expected = Path::new(documents).join("WindowsPowerShell").join(profile);
         assert_eq!(profile_path(Shell::Powershell, Os::Windows, &old), expected);
-        let modules = r"C:\U\Documents\PowerShell\Modules;C:\x\WindowsPowerShell\v1.0\Modules";
+        let modules = r"c:\u\onedrive\documents\powershell\modules\;C:\x\WindowsPowerShell\v1.0\Modules";
         let new = Places { ps_module_path: Some(modules.into()), ..old };
-        let expected = Path::new("/docs").join("PowerShell").join(profile);
+        let expected = Path::new(documents).join("PowerShell").join(profile);
         assert_eq!(profile_path(Shell::Powershell, Os::Windows, &new), expected);
     }
 

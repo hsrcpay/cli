@@ -7,7 +7,7 @@ use crate::router;
 
 #[derive(clap::Args)]
 struct Args {
-    /// Default: the shell you are in
+    /// Default: your login shell (`SHELL`), PowerShell on Windows
     #[arg(long, value_enum)]
     shell: Option<Shell>,
 }

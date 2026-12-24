@@ -21,13 +21,13 @@ pub struct CliError {
     pub exit: Exit,
     pub code: String,
     pub message: String,
-    /// Shown as further fields of the JSON error.
-    pub details: Map<String, Value>,
+    /// Shown as further fields of the JSON error. Boxed to keep every `Result` small.
+    pub details: Box<Map<String, Value>>,
 }
 
 impl CliError {
     fn with_exit(exit: Exit, code: impl Into<String>, message: impl Into<String>) -> Self {
-        Self { exit, code: code.into(), message: message.into(), details: Map::new() }
+        Self { exit, code: code.into(), message: message.into(), details: Box::default() }
     }
 
     pub fn failed(code: impl Into<String>, message: impl Into<String>) -> Self {
@@ -60,10 +60,11 @@ impl CliError {
     pub fn render(&self, format: Format) -> String {
         match format {
             Format::Json => {
-                let mut error = self.details.clone();
+                let mut error = Map::new();
                 error.insert("code".into(), self.code.clone().into());
                 error.insert("message".into(), self.message.clone().into());
-                json!({ "error": error }).to_string()
+                error.extend(*self.details.clone());
+                sanitize::json(&json!({ "error": error }).to_string())
             }
             Format::Table => {
                 // Messages can carry text of the server.
@@ -93,6 +94,27 @@ impl From<std::io::Error> for CliError {
     }
 }
 
+/// Keeps what clap says is wrong on one line, without its usage and help hints.
+impl From<clap::Error> for CliError {
+    fn from(error: clap::Error) -> Self {
+        let text = error.to_string();
+        let said = text.split("\n\nUsage:").next().unwrap_or_default();
+        let said = said.split("\n\nFor more information").next().unwrap_or_default();
+        let message = said.lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ");
+        Self::usage("usage", message.trim_start_matches("error: "))
+    }
+}
+
+/// Why a request got no answer: the root cause, which reqwest hides behind its own message. Never the URL.
+pub fn cause(error: reqwest::Error) -> String {
+    let error = error.without_url();
+    let mut root: &dyn std::error::Error = &error;
+    while let Some(next) = root.source() {
+        root = next;
+    }
+    root.to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,6 +128,14 @@ mod tests {
         let shown: Value = serde_json::from_str(&error.render(Format::Json)).unwrap();
         let expected = json!({ "code": "approval_required", "message": "Approve it", "approval_id": "cap_1" });
         assert_eq!(shown, json!({ "error": expected }));
+    }
+
+    #[test]
+    fn clap_errors_are_one_line() {
+        let command = clap::Command::new("x").arg(clap::Arg::new("id").required(true));
+        let missing = CliError::from(command.try_get_matches_from(["x"]).unwrap_err());
+        assert_eq!(missing.message, "the following required arguments were not provided: <id>");
+        assert_eq!(missing.exit, Exit::Usage);
     }
 
     #[test]

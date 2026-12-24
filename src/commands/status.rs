@@ -7,7 +7,7 @@ use crate::context::Context;
 use crate::error::CliError;
 
 pub fn command() -> Command {
-    Command::new("status").about("Show how you are signed in, the mode and the account")
+    Command::default().about("Show how you are signed in, the mode and the account")
 }
 
 pub async fn run(_matches: &ArgMatches, ctx: &Context) -> Result<(), CliError> {
@@ -30,7 +30,7 @@ pub async fn run(_matches: &ArgMatches, ctx: &Context) -> Result<(), CliError> {
         {
             return Err(error);
         }
-        put("account_id", "named by the API key".into());
+        ctx.terminal.note("The account is the one the API key names.");
     } else {
         put("signed_in_with", "login".into());
         let (list, _) = accounts::fetch(client).await?;

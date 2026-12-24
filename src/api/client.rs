@@ -3,6 +3,7 @@
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
+use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Method, Url};
 use serde_json::Value;
 
@@ -11,6 +12,7 @@ use super::pending::{POLL, Pending};
 use super::transport::{Refusal, Wire};
 use super::url::ApiUrl;
 use super::{guard, links};
+use crate::accounts::is_sandbox_id;
 use crate::auth::pkce::random_token;
 use crate::auth::refresh::TokenSource;
 use crate::clock::Clock;
@@ -61,13 +63,18 @@ pub struct ApiClient {
     /// Origin of the dashboard, where approval links may be opened.
     pub dashboard: Option<String>,
     /// Id and name of the resolved account, shown before a live write.
-    pub account_label: Arc<OnceLock<(String, String)>>,
+    pub account_label: OnceLock<(String, String)>,
 }
+
+/// Pins the shapes of the answers: the tables and the API catalog were made from this version.
+const API_VERSION: &str = "2026-12-19";
 
 /// The HTTP client of every request: no redirects, so credentials stay on the address they were meant for.
 pub fn http_client(api: &ApiUrl) -> Result<reqwest::Client, CliError> {
     let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+    let version = (HeaderName::from_static("hsrcpay-version"), HeaderValue::from_static(API_VERSION));
     let mut builder = reqwest::Client::builder()
+        .default_headers(HeaderMap::from_iter([version]))
         .user_agent(format!("hsrcpay-cli/{} ({os}; {arch})", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(60))
@@ -121,14 +128,18 @@ impl ApiClient {
     /// The guards of a write. Without `--live` nothing may name a live account; with it the person confirms.
     fn check_write(&self, request: &Request, url: &Url) -> Result<(), CliError> {
         let named = guard::named_accounts(url, request.body.as_ref());
-        if !self.options.live {
-            // A key decides its own mode. A sign-in reaches both, so the account id decides.
-            if matches!(self.auth, Auth::Login(_)) && named.iter().any(|id| !id.contains("test_")) {
-                return Err(CliError::usage(
-                    "live_flag_required",
-                    "This names a live account; pass --live to change it",
-                ));
+        // A key decides its own mode. A sign-in reaches both, so what the request names decides.
+        if matches!(self.auth, Auth::Login(_)) {
+            let sandbox = guard::is_sandbox_target(url);
+            if !self.options.live && (!sandbox || named.iter().any(|id| !is_sandbox_id(id))) {
+                let message = "This would change live data; pass --live, or name something of the sandbox";
+                return Err(CliError::usage("live_flag_required", message));
             }
+            if self.options.live && sandbox {
+                return Err(CliError::usage("sandbox_target_with_live", "This is sandbox data; drop --live"));
+            }
+        }
+        if !self.options.live {
             return Ok(());
         }
         if self.options.yes {
@@ -140,21 +151,36 @@ impl ApiClient {
                 "A live change needs a confirmation; pass --yes when there is no terminal. Nothing was sent.",
             ));
         }
-        let account = match (named.first(), self.account_label.get()) {
-            (Some(id), Some((known, name))) if id == known => format!("{name} ({id})"),
-            (Some(id), _) => id.clone(),
-            (None, Some((id, name))) => format!("{name} ({id})"),
-            (None, None) => match self.auth {
-                Auth::Key(_) => "the account of your API key".to_owned(),
-                Auth::Login(_) => "not named in the request".to_owned(),
-            },
-        };
+        let account = self.describe(&named);
         let amount = guard::amount(request.body.as_ref()).map(|a| sanitize::line(&a));
         let question = guard::question(&sanitize::line(&request.action), &sanitize::line(&account), amount.as_deref());
         if guard::is_yes(&self.terminal.ask(&question)?) {
             Ok(())
         } else {
             Err(CliError::failed("cancelled", "Cancelled. Nothing was sent."))
+        }
+    }
+
+    /// Every distinct account the request names, with the name of the resolved one; else whose data it is.
+    fn describe(&self, named: &[String]) -> String {
+        let label = self.account_label.get();
+        let mut shown: Vec<String> = Vec::new();
+        for id in named {
+            let text = match label {
+                Some((known, name)) if id == known => format!("{name} ({id})"),
+                _ => id.clone(),
+            };
+            if !shown.contains(&text) {
+                shown.push(text);
+            }
+        }
+        if !shown.is_empty() {
+            return shown.join(", ");
+        }
+        match (label, &self.auth) {
+            (Some((id, name)), _) => format!("{name} ({id})"),
+            (None, Auth::Key(_)) => "the account of your API key".to_owned(),
+            (None, Auth::Login(_)) => "not named in the request".to_owned(),
         }
     }
 

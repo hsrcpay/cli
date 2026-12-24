@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::api::Answer;
 use crate::error::CliError;
+use crate::terminal::stderr_line;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum Format {
@@ -57,8 +58,8 @@ impl Output {
         let out = |text: String| Rendered { stdout: Some(text), stderr: Vec::new() };
         let note = |text: &str| Rendered { stdout: None, stderr: vec![text.to_owned()] };
         match (self.format, value) {
-            (Format::Json, _) if self.stdout_terminal => out(format!("{value:#}")),
-            (Format::Json, _) => out(value.to_string()),
+            (Format::Json, _) if self.stdout_terminal => out(sanitize::json(&format!("{value:#}"))),
+            (Format::Json, _) => out(sanitize::json(&value.to_string())),
             (Format::Table, Value::Array(rows)) if rows.is_empty() => note("Nothing found."),
             (Format::Table, Value::Array(rows)) => out(table::list(rows, columns)),
             (Format::Table, Value::Object(fields)) => out(table::object(fields)),
@@ -86,7 +87,7 @@ fn write(rendered: Rendered) -> Result<(), CliError> {
         }
     }
     for line in rendered.stderr {
-        eprintln!("{line}");
+        stderr_line(&line);
     }
     Ok(())
 }

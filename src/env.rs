@@ -13,9 +13,11 @@ pub struct Env {
 }
 
 impl Env {
-    /// An empty variable counts as unset.
+    /// An empty variable counts as unset. One that is not UTF-8 is kept, lossily, so that it is refused and not ignored.
     pub fn from_process() -> Self {
-        let text = |name: &str| std::env::var(name).ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+        let text = |name: &str| {
+            std::env::var_os(name).map(|v| v.to_string_lossy().trim().to_owned()).filter(|v| !v.is_empty())
+        };
         Self {
             api_key: text("HSRCPAY_API_KEY").map(Secret::new),
             account: text("HSRCPAY_ACCOUNT"),

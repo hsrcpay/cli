@@ -1,12 +1,11 @@
 //! The saved login and the token endpoints of the OAuth server.
 
 use reqwest::Url;
-use reqwest::header::CONTENT_TYPE;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::api::{ApiError, ApiUrl};
-use crate::error::CliError;
+use crate::error::{CliError, cause};
 use crate::secret::Secret;
 
 pub const CLIENT_ID: &str = "hsrcpay_cli";
@@ -50,23 +49,10 @@ struct TokenAnswer {
     connection_id: String,
 }
 
-fn form(fields: &[(&str, &str)]) -> String {
-    // The url crate does the encoding; the base is never used.
-    let Ok(mut url) = Url::parse("form:/") else { return String::new() };
-    url.query_pairs_mut().extend_pairs(fields);
-    url.query().unwrap_or_default().to_owned()
-}
-
 async fn post(http: &reqwest::Client, url: Url, fields: &[(&str, &str)]) -> Result<(u16, Value), String> {
-    let response = http
-        .post(url)
-        .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
-        .body(form(fields))
-        .send()
-        .await
-        .map_err(|error| error.without_url().to_string())?;
+    let response = http.post(url).form(fields).send().await.map_err(cause)?;
     let status = response.status().as_u16();
-    let bytes = response.bytes().await.map_err(|error| error.without_url().to_string())?;
+    let bytes = response.bytes().await.map_err(cause)?;
     Ok((status, serde_json::from_slice(&bytes).unwrap_or(Value::Null)))
 }
 
@@ -113,11 +99,6 @@ pub async fn revoke(http: &reqwest::Client, api: &ApiUrl, login: &Login) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn form_fields_are_encoded() {
-        assert_eq!(form(&[("a", "x y&z"), ("b", "http://h/c")]), "a=x+y%26z&b=http%3A%2F%2Fh%2Fc");
-    }
 
     #[test]
     fn a_login_never_shows_its_tokens() {

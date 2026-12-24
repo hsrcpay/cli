@@ -14,8 +14,13 @@ use crate::store::fs;
 pub fn target(wanted: Option<Shell>) -> Result<(Shell, PathBuf), CliError> {
     let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
     let dir = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let home = dirs::home_dir().ok_or_else(|| CliError::failed("no_home", "No home folder found"))?;
     let places = Places {
-        home: dirs::home_dir().ok_or_else(|| CliError::failed("no_home", "No home folder found"))?,
+        bash_login: [".bash_profile", ".bash_login", ".profile"]
+            .map(|name| home.join(name))
+            .into_iter()
+            .find(|p| p.exists()),
+        home,
         documents: dirs::document_dir(),
         zdotdir: dir("ZDOTDIR"),
         xdg_config_home: dir("XDG_CONFIG_HOME"),

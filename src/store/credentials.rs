@@ -37,10 +37,15 @@ impl Keychain {
 
 /// keyring errors carry no secret for the calls made here.
 fn unavailable(error: keyring::Error) -> CliError {
+    // `NoDefaultStore` hides why the store could not be set up.
+    let why = match (&error, keyring::Entry::store_status()) {
+        (keyring::Error::NoDefaultStore, Err(cause)) => cause.to_string(),
+        _ => error.to_string(),
+    };
     CliError::failed(
         "keychain_unavailable",
         format!(
-            "The system keychain does not answer ({error}). On a machine without one (headless Linux), run \
+            "The system keychain does not answer ({why}). On a machine without one (headless Linux), run \
              `hsrcpay login --insecure-storage` to keep the sign-in in a file only your user can read."
         ),
     )

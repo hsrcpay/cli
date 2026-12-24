@@ -27,12 +27,11 @@ pub struct Context {
     pub terminal: Arc<dyn Terminal>,
     pub clock: Arc<dyn Clock>,
     client: OnceCell<ApiClient>,
-    account_label: Arc<OnceLock<(String, String)>>,
 }
 
 impl Context {
     pub fn new(global: GlobalArgs, env: Env, terminal: Arc<dyn Terminal>, clock: Arc<dyn Clock>) -> Self {
-        Self { global, env, terminal, clock, client: OnceCell::new(), account_label: Arc::default() }
+        Self { global, env, terminal, clock, client: OnceCell::new() }
     }
 
     pub fn output(&self) -> Output {
@@ -64,6 +63,7 @@ impl Context {
 
     async fn connect(&self) -> Result<ApiClient, CliError> {
         let api = self.api_url()?;
+        let http = http_client(&api)?;
         let (auth, dashboard) = match &self.env.api_key {
             Some(key) => {
                 check_key(key, self.global.live)?;
@@ -80,7 +80,7 @@ impl Context {
                 let (reader, origin) = (store.clone(), api.origin());
                 let login = blocking(move || reader.load(&origin)).await?.ok_or_else(signed_out)?;
                 let tokens = TokenSource {
-                    http: http_client(&api)?,
+                    http: http.clone(),
                     api: api.clone(),
                     store,
                     config,
@@ -91,14 +91,14 @@ impl Context {
             }
         };
         Ok(ApiClient {
-            http: http_client(&api)?,
+            http,
             api,
             auth,
             options: Options { live: self.global.live, yes: self.global.yes, no_browser: self.global.no_browser },
             terminal: self.terminal.clone(),
             clock: self.clock.clone(),
             dashboard,
-            account_label: self.account_label.clone(),
+            account_label: OnceLock::new(),
         })
     }
 
@@ -128,7 +128,7 @@ impl Context {
         if self.global.live {
             if let Some(name) = entry.account_name.filter(|_| chosen.as_ref() == Some(&wanted)) {
                 // The first name stays; one run works on one account.
-                let _ = self.account_label.set((wanted.clone(), name));
+                let _ = client.account_label.set((wanted.clone(), name));
             }
             return Ok(Some(wanted));
         }
