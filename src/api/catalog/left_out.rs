@@ -6,7 +6,7 @@ const STREAM: &str = "a live event stream";
 const BUYER: &str = "card data or a step of the buyer";
 const OWNERSHIP: &str = "creating, deleting or transferring an account is done in the dashboard";
 const PERSON: &str = "about the person, not an account; only their own session may";
-const DASHBOARD: &str = "neither a sign-in nor a secret key may call it (members and installations)";
+const DASHBOARD: &str = "sensitive: only a person in the dashboard may";
 
 pub const LEFT_OUT: &[(&str, &str)] = &[
     ("redirectPaymentLink", PUBLIC),
@@ -25,8 +25,7 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ("verifyStepUp", "a step of the dashboard"),
     ("streamCheckoutSessionEventsByToken", STREAM),
     ("streamPaymentEvents", STREAM),
-    ("streamWebhookEvents", STREAM),
-    ("confirmPayment", BUYER),
+    ("confirmPayment", "takes card data; use an SDK"),
     ("continuePayment", BUYER),
     ("preparePayment", BUYER),
     ("lookupCard", BUYER),
@@ -39,6 +38,8 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ("cancelAccountTransfer", OWNERSHIP),
     ("rejectAccountTransfer", OWNERSHIP),
     ("listUserNotifications", PERSON),
+    ("getBranding", "only an API key may read it"),
+    ("listOpenPlatformBillingCurrencies", "only for new accounts"),
     ("listAccountInvitations", DASHBOARD),
     ("listAccountMemberships", DASHBOARD),
     ("getAccountMembership", DASHBOARD),

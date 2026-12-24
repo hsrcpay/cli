@@ -33,11 +33,14 @@ pub struct Request {
     pub idempotency_key: Option<String>,
     /// What this does, for the person: `Refund payment pmt_1`.
     pub action: String,
+    /// The operation has an `amount`, so a question without one says so.
+    pub takes_amount: bool,
 }
 
 impl Request {
     pub fn get(target: impl Into<String>, action: impl Into<String>) -> Self {
-        Self { method: Method::GET, target: target.into(), body: None, idempotency_key: None, action: action.into() }
+        let (target, action) = (target.into(), action.into());
+        Self { method: Method::GET, target, body: None, idempotency_key: None, action, takes_amount: false }
     }
 }
 
@@ -120,8 +123,10 @@ impl ApiClient {
             let message = "An idempotency key is 1 to 255 visible ASCII characters";
             return Err(CliError::usage("invalid_idempotency_key", message));
         }
-        if ![Method::GET, Method::HEAD, Method::OPTIONS].contains(&request.method) {
-            self.check_write(&request, &url)?;
+        let write = ![Method::GET, Method::HEAD, Method::OPTIONS].contains(&request.method);
+        self.check_mode(&url, request.body.as_ref(), write)?;
+        if write && self.options.live && !self.options.yes {
+            self.confirm(&request, &url)?;
         }
         let idempotency_key = match request.idempotency_key {
             None if request.method == Method::POST => Some(random_token()?),
@@ -147,34 +152,44 @@ impl ApiClient {
         }
     }
 
-    /// The guards of a write. Without `--live` nothing may name a live account; with it the person confirms.
-    fn check_write(&self, request: &Request, url: &Url) -> Result<(), CliError> {
-        let named = guard::named_accounts(url, request.body.as_ref());
-        // A key decides its own mode. A sign-in reaches both, so what the request names decides.
-        if matches!(self.auth, Auth::Login(_)) {
-            let sandbox = guard::is_sandbox_target(url);
-            if !self.options.live && (!sandbox || named.iter().any(|id| !is_sandbox_id(id))) {
-                let message = "This would change live data; pass --live, or name something of the sandbox";
+    /// A key decides its own mode. A sign-in reaches both, so what the request names decides: without `--live`
+    /// nothing live is read or written, and with it nothing of the sandbox is written.
+    fn check_mode(&self, url: &Url, body: Option<&Value>, write: bool) -> Result<(), CliError> {
+        if !matches!(self.auth, Auth::Login(_)) {
+            return Ok(());
+        }
+        let sandbox = guard::is_sandbox_target(url);
+        if !self.options.live {
+            let live_account = guard::named_accounts(url, body).iter().any(|id| !is_sandbox_id(id));
+            // A read that names nothing is about the person, such as the list of accounts.
+            if live_account || (!sandbox && (write || guard::path_id(url).is_some())) {
+                let message = if write {
+                    "This would change live data; pass --live, or name something of the sandbox"
+                } else {
+                    "That is live data; pass --live, or name something of the sandbox"
+                };
                 return Err(CliError::usage("live_flag_required", message));
             }
-            if self.options.live && sandbox {
-                return Err(CliError::usage("sandbox_target_with_live", "This is sandbox data; drop --live"));
-            }
+        } else if write && sandbox {
+            return Err(CliError::usage("sandbox_target_with_live", "This is sandbox data; drop --live"));
         }
-        if !self.options.live {
-            return Ok(());
-        }
-        if self.options.yes {
-            return Ok(());
-        }
+        Ok(())
+    }
+
+    /// The question before live data changes.
+    fn confirm(&self, request: &Request, url: &Url) -> Result<(), CliError> {
         if !self.terminal.interactive() {
             return Err(CliError::usage(
                 "confirmation_required",
                 "A live change needs a confirmation; pass --yes when there is no terminal. Nothing was sent.",
             ));
         }
+        let named = guard::named_accounts(url, request.body.as_ref());
         let account = self.describe(&named);
-        let amount = guard::amount(request.body.as_ref()).map(|a| sanitize::line(&a));
+        let amount = match guard::amount(request.body.as_ref()) {
+            Some(amount) => Some(format!("{} (in minor units, such as cents)", sanitize::line(&amount))),
+            None => request.takes_amount.then(|| "not given; see --help for what the API does then".to_owned()),
+        };
         let question = guard::question(&sanitize::line(&request.action), &sanitize::line(&account), amount.as_deref());
         if guard::is_yes(&self.terminal.ask(&question)?) {
             Ok(())
@@ -226,7 +241,13 @@ impl ApiClient {
     /// Without a terminal: exit 3 with the link. With one: show the link and send the same request until it passes.
     async fn wait(&self, wire: &Wire, mut pending: Pending) -> Result<Vec<u8>, CliError> {
         if !self.terminal.interactive() {
-            return Err(pending.refusal("to decide, then run the same command again."));
+            // Only a POST has `--idempotency-key`. The same key gives the same body, which the approval is bound to.
+            return Err(match &wire.idempotency_key {
+                Some(key) if wire.method == Method::POST => pending
+                    .refusal(&format!("to decide, then run the same command again with --idempotency-key {key}"))
+                    .with("idempotency_key", key.clone()),
+                _ => pending.refusal("to decide, then run the same command again."),
+            });
         }
         let mut deadline = self.show(&pending);
         loop {

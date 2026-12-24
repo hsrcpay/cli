@@ -1,1 +1,1 @@
-pub const ABOUT: &str = "Read prices";
+pub const ABOUT: &str = "Find prices; change them with `products prices`";

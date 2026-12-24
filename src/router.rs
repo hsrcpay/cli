@@ -13,12 +13,13 @@ use crate::error::CliError;
 use crate::global_args::GlobalArgs;
 
 /// A command that only calls one operation of the API catalog: its arguments, help and request come from there.
-/// `columns` choose the table columns of a list; `rows` names the list inside a single answer.
+/// `about` replaces the summary of the document; `columns` choose the table columns of a list; `rows` names the list
+/// inside a single answer.
 #[macro_export]
 macro_rules! api_command {
-    ($id:literal $(, columns: [$($column:literal),* $(,)?])? $(, rows: $rows:literal)?) => {
+    ($id:literal $(, about: $about:literal)? $(, columns: [$($column:literal),* $(,)?])? $(, rows: $rows:literal)?) => {
         pub fn command() -> clap::Command {
-            $crate::api::catalog::command($id)
+            $crate::api::catalog::command($id)$(.about($about).long_about(None))?
         }
 
         pub async fn run(

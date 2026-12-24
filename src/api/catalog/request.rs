@@ -4,13 +4,13 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use reqwest::Method;
+use reqwest::{Method, Url};
 use serde_json::{Map, Value};
 
 use super::values::is_secret;
 use super::{Kind, Operation, Place};
 use crate::accounts::is_sandbox_id;
-use crate::api::Request;
+use crate::api::{Request, guard};
 use crate::error::CliError;
 use crate::output::sanitize;
 
@@ -48,7 +48,14 @@ pub fn build(operation: &Operation, input: &Input) -> Result<Built, CliError> {
             value = input.account.clone().map(Value::String);
         }
         if name == KEY_FIELD && field.place == Place::Body {
+            if body.get(name).is_some_and(|key| !key.is_string()) {
+                return Err(CliError::usage("invalid_argument", "`idempotency_key` must be a string"));
+            }
             value = input.idempotency_key.clone().map(Value::String).or(value);
+        }
+        if field.kind == Kind::File && body.contains_key(name) {
+            let message = format!("Give the file with --{name}, not in --data");
+            return Err(CliError::usage("invalid_data", message));
         }
         match (field.place, value) {
             (Place::Body, Some(Value::String(path))) if field.kind == Kind::File => {
@@ -62,13 +69,21 @@ pub fn build(operation: &Operation, input: &Input) -> Result<Built, CliError> {
             _ => {}
         }
         let given = match field.place {
-            Place::Body => body.contains_key(name),
+            Place::Body => body.get(name).is_some_and(|value| field.nullable || !value.is_null()),
             _ => query.iter().any(|(key, _)| key == name),
         };
-        // Without an account there is an API key, and the server takes the account from it.
-        if field.required && !given && name != "account_id" {
+        // Without an account there is an API key, and the server takes the account from it. A file is a flag only.
+        if (field.required || field.kind == Kind::File) && !given && name != "account_id" {
             missing.push(field);
         }
+    }
+    let unknown = input.data.iter().flat_map(Map::keys).find(|key| operation.field(Place::Body, key).is_none());
+    if let Some(key) = unknown.filter(|_| !operation.open) {
+        let message = format!(
+            "`{}` is not a field of this request; see --help. `hsrcpay api` sends any body.",
+            sanitize::line(key)
+        );
+        return Err(CliError::usage("unknown_field", message));
     }
     if !missing.is_empty() {
         let names: Vec<String> = missing
@@ -83,16 +98,11 @@ pub fn build(operation: &Operation, input: &Input) -> Result<Built, CliError> {
     }
 
     let mut target = path(operation, input)?;
-    let account_in_body_only = operation.field(Place::Query, "account_id").is_none()
-        && body.get("account_id").and_then(Value::as_str).is_some_and(is_sandbox_id);
-    // The API reads the mode from the path and the query, never from the body.
-    if account_in_body_only {
-        query.push(("sandbox_mode".to_owned(), "true".to_owned()));
+    for (name, value) in &query {
+        push_query(&mut target, name, value);
     }
-    for (number, (name, value)) in query.iter().enumerate() {
-        target.push(if number == 0 { '?' } else { '&' });
-        target.push_str(&format!("{}={}", encode(name), encode(value)));
-    }
+    let account = body.get("account_id").and_then(Value::as_str).or(input.account.as_deref());
+    mark_sandbox(&mut target, account);
 
     let method = Method::from_bytes(operation.method.as_bytes())
         .map_err(|_| CliError::failed("internal", "The catalog has an unknown method"))?;
@@ -104,8 +114,29 @@ pub fn build(operation: &Operation, input: &Input) -> Result<Built, CliError> {
         body: operation.body.then_some(Value::Object(body)),
         idempotency_key,
         action: action(operation, input),
+        takes_amount: operation.field(Place::Body, "amount").is_some(),
     };
     Ok(Built { request, file })
+}
+
+/// Appends one encoded query parameter.
+pub fn push_query(target: &mut String, name: &str, value: &str) {
+    target.push(if target.contains('?') { '&' } else { '?' });
+    target.push_str(&format!("{}={}", encode(name), encode(value)));
+}
+
+/// The API reads the mode from the path and the query, never from the body: a request about a sandbox account that
+/// does not show it says `sandbox_mode=true`. A path with a live id is left alone, so that the guard refuses it.
+pub fn mark_sandbox(target: &mut String, account: Option<&str>) {
+    if !account.is_some_and(is_sandbox_id) {
+        return;
+    }
+    // Only the path and query are read, so any host does.
+    let Ok(url) = Url::parse(&format!("http://api.invalid{target}")) else { return };
+    let said = url.query_pairs().any(|(key, _)| key == "sandbox_mode" || key == "sandboxMode");
+    if !said && !guard::is_sandbox_target(&url) && guard::path_id(&url).is_none() {
+        push_query(target, "sandbox_mode", "true");
+    }
 }
 
 /// `Refund payment (pmt_1)`

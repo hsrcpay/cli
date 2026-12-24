@@ -74,14 +74,11 @@ fn a_sandbox_account_in_the_body_alone_is_marked_in_the_query() {
 
 #[test]
 fn the_account_fills_its_path_parameter() {
-    let get = |path: &[(&str, &str)], account| request("getAccountRequirement", &input(path, json!({}), account));
-    let requirement = ("requirement_id", "req_1");
-    assert_eq!(get(&[requirement], Some("ac_1")).unwrap().target, "/v1/accounts/ac_1/requirements/req_1");
-    assert_eq!(
-        get(&[requirement, ("id", "ac_2")], Some("ac_1")).unwrap().target,
-        "/v1/accounts/ac_2/requirements/req_1"
-    );
-    assert_eq!(get(&[requirement], None).unwrap_err().code, "account_required");
+    let get = |path: &[(&str, &str)], account| request("getAccountActivityEvent", &input(path, json!({}), account));
+    let event = ("event_id", "evt_1");
+    assert_eq!(get(&[event], Some("ac_1")).unwrap().target, "/v1/accounts/ac_1/activity/evt_1");
+    assert_eq!(get(&[event, ("id", "ac_2")], Some("ac_1")).unwrap().target, "/v1/accounts/ac_2/activity/evt_1");
+    assert_eq!(get(&[event], None).unwrap_err().code, "account_required");
 }
 
 #[test]
@@ -100,4 +97,79 @@ fn an_upload_keeps_its_file_apart() {
     let built = build(&find("uploadDisputeEvidenceFile").unwrap(), &given).unwrap();
     assert_eq!(built.file, Some(("file".to_owned(), PathBuf::from("a.pdf"))));
     assert_eq!(built.request.body.unwrap(), json!({ "purpose": "receipt" }));
+}
+
+/// With a sign-in the sandbox is the default, so every operation must show the server that it means the sandbox, or
+/// name an id that the guard can judge.
+#[test]
+fn every_operation_shows_the_sandbox_or_names_an_id() {
+    for id in crate::api::catalog::ids() {
+        let operation = find(id).unwrap();
+        let account = operation.account_path_param();
+        let mut given = Input { account: Some("ac_test_1".into()), ..Input::default() };
+        for name in operation.path_params().filter(|name| Some(*name) != account) {
+            given.path.insert(name.to_owned(), "obj_1".into());
+        }
+        for field in operation.fields.iter().filter(|field| field.required || field.kind == Kind::File) {
+            if field.place != Place::Path && field.name != "account_id" {
+                given.fields.insert(field.name.clone(), "x".into());
+            }
+        }
+        let target = build(&operation, &given).unwrap().request.target;
+        let url = Url::parse(&format!("https://api.example{target}")).unwrap();
+        let named_id = guard::path_id(&url).is_some_and(|id| id != "ac_test_1");
+        assert!(guard::is_sandbox_target(&url) || named_id, "{id}: {target}");
+    }
+}
+
+#[test]
+fn unknown_fields_of_data_are_refused_unless_the_body_is_open() {
+    let mut given = input(&[("id", "pmt_1")], json!({}), None);
+    given.data = json!({ "amuont": 100 }).as_object().cloned();
+    let error = request("refundPayment", &given).unwrap_err();
+    assert_eq!(error.code, "unknown_field");
+    assert!(error.message.contains("`amuont`") && error.message.contains("hsrcpay api"), "{}", error.message);
+
+    let mut given = input(&[], json!({}), None);
+    given.data = json!({ "event_name": "x", "value": 1 }).as_object().cloned();
+    assert!(request("ingestMeterEvents", &given).is_ok());
+}
+
+#[test]
+fn a_null_counts_only_where_the_field_can_be_cleared() {
+    let mut given = input(&[], json!({}), None);
+    given.data = json!({ "name": null }).as_object().cloned();
+    assert_eq!(request("createCustomer", &given).unwrap_err().code, "missing_field");
+    let given = input(&[], json!({ "name": "a", "email": null }), None);
+    assert_eq!(request("createCustomer", &given).unwrap().body.unwrap(), json!({ "name": "a", "email": null }));
+}
+
+#[test]
+fn a_file_is_a_flag_and_a_key_in_data_is_a_string() {
+    let mut given = input(&[("id", "dp_1")], json!({ "file": "a.pdf", "purpose": "receipt" }), None);
+    given.data = json!({ "file": "b.pdf" }).as_object().cloned();
+    assert_eq!(request("uploadDisputeEvidenceFile", &given).unwrap_err().code, "invalid_data");
+    let given = input(&[("id", "dp_1")], json!({ "purpose": "receipt" }), None);
+    let error = request("uploadDisputeEvidenceFile", &given).unwrap_err();
+    assert!(error.message.contains("--file"), "{}", error.message);
+
+    let mut given = input(&[("id", "wal_1")], json!({ "amount": 5 }), None);
+    given.data = json!({ "idempotency_key": 7 }).as_object().cloned();
+    assert_eq!(request("creditWallet", &given).unwrap_err().code, "invalid_argument");
+}
+
+#[test]
+fn the_sandbox_is_marked_once_and_never_beside_a_live_id() {
+    let marked = |target: &str, account| {
+        let mut target = target.to_owned();
+        mark_sandbox(&mut target, account);
+        target
+    };
+    let sandbox = Some("ac_test_1");
+    assert_eq!(marked("/v1/x", sandbox), "/v1/x?sandbox_mode=true");
+    assert_eq!(marked("/v1/x?a=1", sandbox), "/v1/x?a=1&sandbox_mode=true");
+    for same in ["/v1/x/pmt_1", "/v1/x/pmt_test_1", "/v1/x?sandbox_mode=false", "/v1/x?account_id=ac_test_1"] {
+        assert_eq!(marked(same, sandbox), same);
+    }
+    assert_eq!(marked("/v1/x", Some("ac_1")), "/v1/x");
 }

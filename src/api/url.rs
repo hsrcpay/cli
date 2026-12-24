@@ -57,6 +57,14 @@ impl ApiUrl {
         if !target.starts_with('/') || target.starts_with("//") || target.contains(['\\', '#']) {
             return Err(refuse());
         }
+        // A URL parser drops tabs, line breaks and outer spaces, and resolves `.` and `..`, also percent encoded:
+        // each would lead to another route than the one written.
+        let dots = |segment: &str| [".", ".."].contains(&segment.to_ascii_lowercase().replace("%2e", ".").as_str());
+        let route = target.split('?').next().unwrap_or_default();
+        if target.chars().any(char::is_control) || target.ends_with(' ') || route.split('/').any(dots) {
+            let message = "An API path cannot have `.` or `..` segments, control characters or a final space";
+            return Err(CliError::usage("invalid_path", message));
+        }
         let url = Url::parse(&format!("{}{target}", self.origin())).map_err(|_| refuse())?;
         if url.origin() != self.url.origin() {
             return Err(refuse());
@@ -89,5 +97,12 @@ mod tests {
         for bad in ["v1/x", "//other.example/x", "https://other.example", "/\\other.example", "/x#y", ""] {
             assert!(api.join(bad).is_err(), "{bad}");
         }
+        for bad in ["/v1/payments/..", "/v1/./x", "/v1/%2E%2e/x", "/v1/.%2e?a=1", "/v1/x/.. "] {
+            assert!(api.join(bad).is_err(), "{bad}");
+        }
+        for control in ["/v1/.\t./x", "/v1/.\r./x", "/v1/.\n./x"] {
+            assert!(api.join(control).is_err(), "{control:?}");
+        }
+        assert!(api.join("/v1/search/...?q=..").is_ok());
     }
 }

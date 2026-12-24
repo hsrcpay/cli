@@ -4,7 +4,7 @@ use reqwest::Method;
 use serde_json::{Map, Value};
 
 use crate::api::Request;
-use crate::api::catalog::request::encode;
+use crate::api::catalog::request::{mark_sandbox, push_query};
 use crate::api::catalog::values::read_data;
 use crate::api::catalog::{self, Operation, Place};
 use crate::context::Context;
@@ -26,7 +26,7 @@ struct Args {
     #[arg(long, value_name = "KEY=VALUE", value_parser = pair)]
     query: Vec<(String, String)>,
     /// Repeat a POST safely: the same key never runs it twice
-    #[arg(long, value_name = "KEY")]
+    #[arg(long, value_name = "KEY", allow_hyphen_values = true)]
     idempotency_key: Option<String>,
 }
 
@@ -44,30 +44,21 @@ fn method(text: &str) -> Result<Method, String> {
 
 fn pair(text: &str) -> Result<(String, String), String> {
     let (key, value) = text.split_once('=').ok_or("expected KEY=VALUE")?;
-    Ok((key.to_owned(), value.to_owned()))
-}
-
-/// `.` and `..`, also percent encoded, would lead to another route than the one written.
-fn check_path(path: &str) -> Result<(), CliError> {
-    let dots = |segment: &str| [".", ".."].contains(&segment.to_ascii_lowercase().replace("%2e", ".").as_str());
-    let route = path.split('?').next().unwrap_or_default();
-    if route.split('/').any(dots) {
-        return Err(CliError::usage("invalid_path", "An API path cannot have `.` or `..` segments"));
+    if key.is_empty() {
+        return Err("expected KEY=VALUE".to_owned());
     }
-    Ok(())
+    Ok((key.to_owned(), value.to_owned()))
 }
 
 pub async fn run(matches: &ArgMatches, ctx: &Context) -> Result<(), CliError> {
     let args: Args = router::args(matches)?;
-    check_path(&args.path)?;
     if args.method == Method::GET && args.data.is_some() {
         return Err(CliError::usage("usage", "A GET has no body; use --query"));
     }
     let mut body = args.data.as_deref().map(read_data).transpose()?;
     let mut target = args.path.clone();
     for (key, value) in &args.query {
-        target.push(if target.contains('?') { '&' } else { '?' });
-        target.push_str(&format!("{}={}", encode(key), encode(value)));
+        push_query(&mut target, key, value);
     }
 
     let client = ctx.api().await?;
@@ -77,6 +68,10 @@ pub async fn run(matches: &ArgMatches, ctx: &Context) -> Result<(), CliError> {
         let message = "This route answers with a file; use its command (see --help of that group)";
         return Err(CliError::usage("binary_answer", message));
     }
+    if operation.as_ref().is_some_and(Operation::uploads) {
+        let message = "This route takes a file; use its command (see --help of that group)";
+        return Err(CliError::usage("file_upload", message));
+    }
     if let Some(operation) = &operation {
         add_account(ctx, operation, &url, &mut target, &mut body).await?;
     }
@@ -85,7 +80,9 @@ pub async fn run(matches: &ArgMatches, ctx: &Context) -> Result<(), CliError> {
         Some(operation) => format!("{} ({} {})", operation.summary, args.method, url.path()),
         None => format!("{} {}", args.method, url.path()),
     };
+    let takes_amount = operation.as_ref().is_some_and(|operation| operation.field(Place::Body, "amount").is_some());
     let request = Request {
+        takes_amount,
         method: args.method,
         target,
         body: body.map(Value::Object),
@@ -113,34 +110,16 @@ async fn add_account(
     // Where the account is a query parameter, one in the body does not name it.
     let in_data = in_data.filter(|_| in_body);
     let named = url.query_pairs().any(|(key, _)| key == "account_id" || key == "sandbox_mode");
-    let mut sandbox = in_data.map(str::to_owned);
+    let mut account = in_data.map(str::to_owned);
     if (in_query || in_body) && !named && in_data.is_none() {
-        let Some(account) = ctx.account_id().await? else { return Ok(()) };
+        let Some(resolved) = ctx.account_id().await? else { return Ok(()) };
         if in_query {
-            target.push(if target.contains('?') { '&' } else { '?' });
-            target.push_str(&format!("account_id={}", encode(&account)));
+            push_query(target, "account_id", &resolved);
         } else {
-            body.get_or_insert_default().insert("account_id".to_owned(), account.clone().into());
-            sandbox = Some(account);
+            body.get_or_insert_default().insert("account_id".to_owned(), resolved.clone().into());
         }
+        account = Some(resolved);
     }
-    // The API reads the mode from the path and the query, never from the body.
-    if !in_query && !named && sandbox.is_some_and(|id| crate::accounts::is_sandbox_id(&id)) {
-        target.push(if target.contains('?') { '&' } else { '?' });
-        target.push_str("sandbox_mode=true");
-    }
+    mark_sandbox(target, account.as_deref());
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn dot_segments_are_refused() {
-        for bad in ["/v1/payments/..", "/v1/./x", "/v1/%2E%2e/x", "/v1/.%2e?a=1"] {
-            assert!(check_path(bad).is_err(), "{bad}");
-        }
-        assert!(check_path("/v1/search/...?q=..").is_ok());
-    }
 }

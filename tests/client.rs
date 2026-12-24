@@ -33,6 +33,7 @@ fn refund(method: Method) -> Request {
         body: Some(json!({ "amount": 500, "currency": "USD", "payment_id": "pmt_1" })),
         idempotency_key: None,
         action: "Refund payment pmt_1".into(),
+        takes_amount: true,
     }
 }
 
@@ -286,4 +287,28 @@ async fn a_sign_in_opens_the_dashboard_link_and_guards_live_accounts() {
     let request = Request { target: "/v1/refunds?account_id=ac_test_1".into(), ..refund(Method::POST) };
     call(&ctx, request).await.unwrap();
     assert_eq!(*person.opened.lock().unwrap(), [format!("{}/verify/cap_1", api.url)]);
+}
+
+#[tokio::test]
+async fn the_live_question_says_when_no_amount_is_given() {
+    let api = refusing(vec![]);
+    let person = Person::answering("n");
+    let ctx = context(&api, true, &person, &FastClock::new());
+    call(&ctx, post("/v1/payments/pmt_1/refund", json!({}))).await.unwrap_err();
+    assert!(person.heard().contains("Amount:  not given; see --help"), "{}", person.heard());
+}
+
+#[tokio::test]
+async fn a_sign_in_reads_live_data_only_with_the_live_flag() {
+    let api = refusing(vec![]);
+    let (_machine, ctx) = signed_in(&api, false, &Person::away());
+    for target in ["/v1/payments/pmt_1", "/v1/accounts/ac_1", "/v1/payments?account_id=ac_1"] {
+        let error = call(&ctx, Request::get(target, "Read")).await.unwrap_err();
+        assert_eq!((error.exit, error.code.as_str()), (Exit::Usage, "live_flag_required"), "{target}");
+    }
+    assert!(api.requests().is_empty());
+    for target in ["/v1/accounts", "/v1/payments/pmt_test_1", "/v1/search/cus_1?account_id=ac_test_1"] {
+        call(&ctx, Request::get(target, "Read")).await.unwrap();
+    }
+    assert_eq!(api.requests().len(), 3);
 }

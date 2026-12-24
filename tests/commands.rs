@@ -112,7 +112,7 @@ fn all_follows_a_cursor() {
         Reply::ok(json!({ "entries": [{ "id": id }], "next_cursor": next, "has_more": first }))
     });
     let all = json!([{ "id": "a" }, { "id": "b" }]);
-    for args in [vec!["payments", "timeline", "pmt_1"], vec!["api-keys", "activity", "key", "key_1"]] {
+    for args in [vec!["payments", "timeline", "pmt_1"], vec!["api-keys", "activity", "list-key", "key_1"]] {
         let out = machine.run_with(&[&args[..], &["--all", "-o", "json"]].concat(), &KEY);
         assert_eq!((out.code, out.json()), (0, all.clone()), "{out:?}");
     }
@@ -144,8 +144,8 @@ fn api_sends_any_route_and_adds_the_account() {
     assert_eq!(api.requests_to("/v1/products")[0].target, "/v1/products?sandbox_mode=true");
 
     // A route the catalog does not know gets nothing added.
-    assert_eq!(machine.run(&["api", "DELETE", "/v1/unknown/1"]).code, 0);
-    assert_eq!(api.requests_to("/v1/unknown/1")[0].target, "/v1/unknown/1");
+    assert_eq!(machine.run(&["api", "DELETE", "/v1/unknown/test_1"]).code, 0);
+    assert_eq!(api.requests_to("/v1/unknown/test_1")[0].target, "/v1/unknown/test_1");
 
     let sent = api.requests().len();
     for args in [["api", "GET", "/v1/payments/%2e%2e"], ["api", "GET", "//example.com/x"]] {
@@ -216,4 +216,205 @@ fn a_report_is_the_csv_itself() {
     let args = ["reports", "export", "--type", "payments", "--output-file", target.to_str().unwrap()];
     assert_eq!(machine.run_with(&args, &KEY).code, 0);
     assert_eq!(std::fs::read_to_string(target).unwrap(), "id,amount\npmt_1,5\n");
+}
+
+#[test]
+fn a_typo_in_data_sends_nothing() {
+    let (api, machine) = api(|_| Reply::ok(json!({ "id": "re_1" })));
+    let out = machine.run_with(&["payments", "refund", "pmt_1", "--data", r#"{"amuont":100}"#, "-o", "json"], &KEY);
+    assert_eq!((out.code, out.error()["code"].as_str()), (2, Some("unknown_field")), "{out:?}");
+    assert!(api.requests().is_empty());
+
+    let out = machine.run_with(&["meters", "events", "send", "--data", r#"{"event_name":"x"}"#], &KEY);
+    assert_eq!(out.code, 0, "{out:?}");
+    assert_eq!(api.requests()[0].body, r#"{"event_name":"x"}"#);
+}
+
+#[test]
+fn an_approval_is_used_by_repeating_with_the_key() {
+    let (api, machine) = {
+        let asked = std::sync::atomic::AtomicBool::new(false);
+        api(move |_| {
+            if asked.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                return Reply::ok(json!({ "id": "wtx_1" }));
+            }
+            let details = json!({ "code": "approval_required", "approval_id": "cap_1",
+                                  "approval_url": "https://example.com/verify/cap_1" });
+            Reply::error(403, "forbidden", details)
+        })
+    };
+    let args = ["wallets", "credit", "wal_1", "--amount", "5", "-o", "json"];
+    let out = machine.run_with(&args, &KEY);
+    assert_eq!(out.code, 3, "{out:?}");
+    let key = out.error()["idempotency_key"].as_str().unwrap().to_owned();
+    let message = out.error()["message"].as_str().unwrap().to_owned();
+    assert!(message.ends_with(&format!("with --idempotency-key {key}")), "{message}");
+
+    let out = machine.run_with(&[&args[..], &["--idempotency-key", &key]].concat(), &KEY);
+    assert_eq!(out.code, 0, "{out:?}");
+    let requests = api.requests();
+    assert_eq!(requests[0].body, requests[1].body);
+    assert_eq!(requests[1].headers["idempotency-key"], key);
+}
+
+#[test]
+fn all_stops_at_a_repeated_cursor() {
+    // `a` again and again, and `a`, `b`, `a`.
+    for cursors in [["a", "a", "a"], ["a", "b", "a"]] {
+        let served = std::sync::atomic::AtomicUsize::new(0);
+        let (api, machine) = api(move |_| {
+            let next = cursors[served.fetch_add(1, std::sync::atomic::Ordering::SeqCst) % 3];
+            Reply::ok(json!({ "entries": [{ "id": next }], "next_cursor": next }))
+        });
+        let out = machine.run_with(&["api-keys", "activity", "list", "--all", "-o", "json"], &KEY);
+        assert_eq!((out.code, out.error()["code"].as_str()), (1, Some("unexpected_answer")), "{out:?}");
+        assert!(api.requests().len() <= 3);
+    }
+}
+
+#[test]
+fn all_starts_at_a_cursor_and_lists_a_row_once() {
+    let (api, machine) = api(|got| {
+        let first = got.target.contains("starting_after=s");
+        let next = if first { json!("n") } else { Value::Null };
+        let rows = if first { json!([{ "id": "1" }, { "id": "2" }]) } else { json!([{ "id": "2" }, { "id": "3" }]) };
+        Reply::ok(json!({ "entries": rows, "next_cursor": next }))
+    });
+    let args = ["api-keys", "activity", "list", "--all", "--starting-after", "s", "-o", "json"];
+    let out = machine.run_with(&args, &KEY);
+    assert_eq!((out.code, out.json()), (0, json!([{ "id": "1" }, { "id": "2" }, { "id": "3" }])), "{out:?}");
+    assert_eq!(api.requests().len(), 2);
+}
+
+#[test]
+fn all_ends_when_the_list_grows() {
+    let served = std::sync::atomic::AtomicU64::new(0);
+    let (api, machine) = api(move |_| {
+        let number = 1 + served.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        page(json!([{ "id": format!("re_{number}") }]), number, number + 1)
+    });
+    let out = machine.run_with(&["refunds", "list", "--all", "-o", "json"], &KEY);
+    assert_eq!(out.code, 0, "{out:?}");
+    assert_eq!(api.requests().len(), 2);
+}
+
+#[test]
+fn numbers_are_sent_and_printed_as_written() {
+    let huge = "123456789012345678901234567890";
+    let (api, machine) = api(move |_| {
+        let body = format!(r#"{{"success":true,"message":"success","data":{{"amount":{huge},"rate":1.10}}}}"#);
+        Reply { status: 200, headers: Vec::new(), body }
+    });
+    let data = format!(r#"{{"amount":{huge},"metadata":{{"rate":1.10}}}}"#);
+    let out = machine.run_with(&["payments", "create", "--data", &data, "-o", "json"], &KEY);
+    assert_eq!(out.stdout.trim(), format!(r#"{{"amount":{huge},"rate":1.10}}"#), "{out:?}");
+    assert_eq!(api.requests()[0].body, data);
+
+    let args = ["payments", "list", "--limit", "1e5", "--created-from", "1e5", "--amount-gt", huge];
+    let out = machine.run_with(&args, &KEY);
+    assert_eq!(out.code, 0, "{out:?}");
+    let target = &api.requests()[1].target;
+    assert!(target.contains("created_from=1e5") && target.contains(&format!("amount_gt={huge}")), "{target}");
+    assert!(target.contains("limit=1e5") || target.contains("limit=1e%2B5"), "{target}");
+}
+
+#[test]
+fn a_flag_clears_a_field_with_null() {
+    let (api, machine) = api(|_| Reply::ok(json!({})));
+    let out = machine.run_with(&["products", "update", "prod_1", "--description", "null"], &KEY);
+    assert_eq!(out.code, 0, "{out:?}");
+    assert_eq!(api.requests()[0].body, r#"{"description":null}"#);
+}
+
+#[test]
+fn a_secret_in_a_flag_is_refused_and_not_repeated() {
+    let (api, machine) = api(|_| Reply::ok(json!({})));
+    let out = machine.run_with(&["payments", "create", "--metadata", r#"{"Pass_Word":"hunter2"}"#], &KEY);
+    assert_eq!(out.code, 2, "{out:?}");
+    assert!(out.stderr.contains("replace it if it was real") && !out.stderr.contains("hunter2"), "{out:?}");
+    assert!(api.requests().is_empty());
+}
+
+#[test]
+fn api_refuses_what_would_change_the_route_or_needs_its_command() {
+    let (api, machine) = signed_in("ac_1");
+    for args in [
+        vec!["api", "GET", "/v1/.\t./x"],
+        vec!["api", "GET", "/v1/.\r./x"],
+        vec!["api", "GET", "/v1/.\n./x"],
+        vec!["api", "POST", "/v1/disputes/dp_test_1/evidence-files"],
+        vec!["api", "GET", "/v1/payments", "--query", "=v"],
+        vec!["api", "DELETE", "/v1/invoices/inv_1/lines/li_test_1"],
+        vec!["api", "GET", "/v1/unknown/obj_1"],
+    ] {
+        assert_eq!(machine.run(&args).code, 2, "{args:?}");
+    }
+    assert!(api.requests().iter().all(|got| got.path() == "/v1/accounts"), "{:?}", api.requests());
+    let out = machine.run(&["api", "POST", "/v1/disputes/dp_test_1/evidence-files", "-o", "json"]);
+    assert_eq!(out.error()["code"], "file_upload", "{out:?}");
+}
+
+#[test]
+fn api_prints_a_table_when_asked() {
+    let (_, machine) = api(|_| Reply::ok(json!([{ "id": "pmt_1" }])));
+    let out = machine.run_with(&["api", "GET", "/v1/payments", "-o", "table"], &KEY);
+    assert_eq!((out.code, out.stdout.as_str()), (0, "ID\npmt_1\n"), "{out:?}");
+}
+
+#[test]
+fn an_upload_takes_only_a_small_regular_file() {
+    let (api, machine) = api(|_| Reply::ok(json!({})));
+    let large = machine.dir.path().join("large.pdf");
+    std::fs::File::create(&large).unwrap().set_len(20 * 1024 * 1024 + 1).unwrap();
+    for (path, said) in [(large.as_path(), "20971521 bytes"), (machine.dir.path(), "not a regular file")] {
+        let path = path.to_str().unwrap();
+        let args = ["disputes", "evidence", "upload", "dp_1", "--purpose", "receipt", "--file", path];
+        let out = machine.run_with(&args, &KEY);
+        assert!(out.code == 2 && out.stderr.contains(said), "{out:?}");
+    }
+    assert!(api.requests().is_empty());
+}
+
+#[test]
+fn a_download_checks_its_target_first() {
+    let (api, machine) = api(|_| Reply::ok(json!({})));
+    let missing = machine.dir.path().join("none").join("out.pdf");
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut targets = vec![missing.to_str().unwrap().to_owned(), String::new()];
+    #[cfg(unix)]
+    {
+        let link = machine.dir.path().join("link.pdf");
+        std::os::unix::fs::symlink(machine.dir.path().join("nowhere"), &link).unwrap();
+        targets.push(link.to_str().unwrap().to_owned());
+    }
+    for target in targets {
+        let args = ["disputes", "evidence", "download", "dp_1", "file_1", "--output-file", &target];
+        assert_eq!(machine.run_with(&args, &KEY).code, 2, "{target}");
+    }
+    assert!(api.requests().is_empty());
+}
+
+#[test]
+fn a_closed_pipe_ends_a_download_quietly() {
+    let (_, machine) = api(|_| {
+        // Time for the test to close the pipe.
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        Reply { status: 200, headers: Vec::new(), body: "x".repeat(1 << 20) }
+    });
+    let args = ["disputes", "evidence", "download", "dp_1", "file_1", "--output-file", "-"];
+    let mut command = machine.command(&args);
+    command.envs(KEY);
+    let mut child = command.spawn().unwrap();
+    drop(child.stdout.take());
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+fn required_flags_come_first() {
+    let (_, machine) = api(|_| Reply::ok(json!({})));
+    let help = machine.run(&["wallets", "credit", "--help"]).stdout;
+    let at = |text: &str| help.find(text).unwrap_or_else(|| panic!("no {text}: {help}"));
+    assert!(at("<WALLET_ID>") < at("Required:") && at("Required:") < at("--amount"), "{help}");
+    assert!(at("--amount") < at("Optional:") && at("Optional:") < at("--description"), "{help}");
 }

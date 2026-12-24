@@ -7,19 +7,34 @@ use super::sanitize;
 /// Columns of a list whose command names none.
 const DEFAULT_COLUMNS: [&str; 6] = ["id", "name", "status", "amount", "currency", "created_at"];
 
-/// One value as one line. Nested values are compact JSON.
+/// One value as one line. A list of plain values is joined; other nested values are compact JSON.
 pub fn cell(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
         Value::String(text) => sanitize::line(text),
+        Value::Array(items) if items.iter().all(|item| !item.is_array() && !item.is_object()) => {
+            items.iter().map(cell).collect::<Vec<_>>().join(", ")
+        }
         other => sanitize::line(&other.to_string()),
     }
+}
+
+/// The value of a column; `plan.name` is `name` inside `plan`.
+fn field<'a>(row: &'a Map<String, Value>, column: &str) -> Option<&'a Value> {
+    row.get(column).or_else(|| {
+        let (outer, inner) = column.split_once('.')?;
+        row.get(outer)?.get(inner)
+    })
 }
 
 /// The wanted columns that some row has; else the default ones; else the fields of the first row.
 fn columns(rows: &[&Map<String, Value>], wanted: &[&str]) -> Vec<String> {
     let present = |names: &[&str]| -> Vec<String> {
-        names.iter().filter(|name| rows.iter().any(|row| row.contains_key(**name))).map(|name| (*name).into()).collect()
+        names
+            .iter()
+            .filter(|name| rows.iter().any(|row| field(row, name).is_some()))
+            .map(|name| (*name).into())
+            .collect()
     };
     for names in [wanted, &DEFAULT_COLUMNS] {
         let found = present(names);
@@ -37,7 +52,9 @@ pub fn list(rows: &[Value], wanted: &[&str]) -> String {
     }
     let columns = columns(&objects, wanted);
     let mut table = vec![columns.iter().map(|name| sanitize::line(name).to_uppercase()).collect::<Vec<_>>()];
-    table.extend(objects.iter().map(|row| columns.iter().map(|c| row.get(c).map(cell).unwrap_or_default()).collect()));
+    table.extend(
+        objects.iter().map(|row| columns.iter().map(|c| field(row, c).map(cell).unwrap_or_default()).collect()),
+    );
     align(&table)
 }
 
@@ -78,8 +95,14 @@ mod tests {
     }
 
     #[test]
+    fn nested_columns_and_plain_lists() {
+        let rows = [json!({ "plan": { "name": "Pro" }, "tags": ["a", "b"] }), json!({ "plan": null, "tags": [] })];
+        assert_eq!(list(&rows, &["plan.name", "tags"]), "PLAN.NAME  TAGS\nPro        a, b\n");
+    }
+
+    #[test]
     fn object_lines() {
         let value = json!({ "id": "1", "meta": [1, 2], "name": "a\u{1b}b" });
-        assert_eq!(object(value.as_object().unwrap()), "id    1\nmeta  [1,2]\nname  a?b");
+        assert_eq!(object(value.as_object().unwrap()), "id    1\nmeta  1, 2\nname  a?b");
     }
 }

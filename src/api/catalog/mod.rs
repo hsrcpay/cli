@@ -13,7 +13,7 @@ pub mod values;
 use serde::Deserialize;
 
 pub use args::command;
-pub use run::{Display, execute, run};
+pub use run::{Display, run};
 
 const OPERATIONS: &str = include_str!("operations.json");
 
@@ -62,6 +62,9 @@ pub struct Field {
     pub required: bool,
     #[serde(default)]
     pub help: Option<String>,
+    /// The flag value `null` clears it.
+    #[serde(default)]
+    pub nullable: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -77,11 +80,17 @@ pub struct Operation {
     /// Takes a request body.
     #[serde(default)]
     pub body: bool,
+    /// The body takes fields beyond the listed ones.
+    #[serde(default)]
+    pub open: bool,
     #[serde(default)]
     pub paging: Option<Paging>,
     /// Answers with a file.
     #[serde(default)]
     pub download: bool,
+    /// Answers with a file as text inside the data.
+    #[serde(default)]
+    pub export: bool,
     #[serde(default)]
     pub fields: Vec<Field>,
 }
@@ -95,6 +104,11 @@ impl Operation {
     pub fn account_path_param(&self) -> Option<&'static str> {
         let account = ["/v1/accounts/{id}", "/v1/dashboard/{id}"].iter().any(|start| self.path.starts_with(start));
         account.then_some("id")
+    }
+
+    /// Whether the request sends a file.
+    pub fn uploads(&self) -> bool {
+        self.fields.iter().any(|field| field.kind == Kind::File)
     }
 
     /// Names of the path parameters, in path order.

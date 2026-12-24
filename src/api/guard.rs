@@ -17,9 +17,19 @@ pub fn named_accounts(url: &Url, body: Option<&Value>) -> Vec<String> {
     named
 }
 
-/// Whether the server runs this in the sandbox: it reads `test_` in the path or query, never the body.
+/// The id a route names: the first segment after `v1` with a `_`. `card_lookup` is a route, not an id.
+pub fn path_id(url: &Url) -> Option<&str> {
+    let mut segments = url.path_segments()?;
+    if segments.next() != Some("v1") {
+        return None;
+    }
+    segments.find(|segment| segment.contains('_') && *segment != "card_lookup")
+}
+
+/// Whether the server runs this in the sandbox: it reads `test_` in the id of the path or in the query, never the
+/// body. Later ids of a path are not read.
 pub fn is_sandbox_target(url: &Url) -> bool {
-    url.path_segments().into_iter().flatten().any(is_sandbox_id)
+    path_id(url).is_some_and(is_sandbox_id)
         || url.query_pairs().any(|(key, value)| match &*key {
             "account_id" | "accountId" | "token" => is_sandbox_id(&value),
             "sandbox_mode" | "sandboxMode" => value.eq_ignore_ascii_case("true"),
@@ -42,7 +52,7 @@ pub fn amount(body: Option<&Value>) -> Option<String> {
 }
 
 pub fn question(action: &str, account: &str, amount: Option<&str>) -> String {
-    let amount = amount.map(|a| format!("\n  Amount:  {a} (in minor units, such as cents)")).unwrap_or_default();
+    let amount = amount.map(|a| format!("\n  Amount:  {a}")).unwrap_or_default();
     format!("This changes LIVE data.\n  Action:  {action}\n  Account: {account}{amount}\nGo on? [y/N] ")
 }
 
@@ -81,7 +91,14 @@ mod tests {
         ] {
             assert!(is_sandbox_target(&url(yes)), "{yes}");
         }
-        for no in ["/v1/payments/pay_1/refund", "/v1/x?q=test_", "/v1/x?sandbox_mode=1", "/v1/x?sandbox_mode=false"] {
+        for no in [
+            "/v1/invoices/inv_1/lines/li_test_1",
+            "/v1/payments/card_lookup",
+            "/v1/payments/pay_1/refund",
+            "/v1/x?q=test_",
+            "/v1/x?sandbox_mode=1",
+            "/v1/x?sandbox_mode=false",
+        ] {
             assert!(!is_sandbox_target(&url(no)), "{no}");
         }
     }
@@ -91,7 +108,7 @@ mod tests {
         assert_eq!(amount(Some(&json!({ "amount": 500, "currency": "USD" }))).as_deref(), Some("500 USD"));
         assert_eq!(amount(Some(&json!({ "amount": "7" }))).as_deref(), Some("7"));
         assert_eq!(amount(Some(&json!({}))), None);
-        let text = question("Refund", "ac_1", Some("500 USD"));
+        let text = question("Refund", "ac_1", Some("500 USD (in minor units, such as cents)"));
         assert!(text.contains("LIVE") && text.contains("Refund") && text.contains("ac_1"));
         assert!(text.contains("Amount:  500 USD (in minor units, such as cents)"), "{text}");
     }

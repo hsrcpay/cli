@@ -1,1 +1,1 @@
-pub const ABOUT: &str = "Billing settings of the account";
+pub const ABOUT: &str = "Read and change the billing settings of the account";
