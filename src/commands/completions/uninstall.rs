@@ -18,8 +18,25 @@ pub fn command() -> Command {
 
 pub async fn run(matches: &ArgMatches, ctx: &Context) -> Result<(), CliError> {
     let args: Args = router::args(matches)?;
-    let (_, path) = completions::target(args.shell)?;
-    let what = if completions::uninstall(&path)? { "Removed completion from" } else { "No completion in" };
-    ctx.terminal.note(&format!("{what} {}", path.display()));
+    let paths = completions::installed(args.shell)?;
+    let (mut removed, mut failed) = (false, None);
+    for (index, path) in paths.iter().enumerate() {
+        match completions::uninstall(path) {
+            Ok(true) => {
+                removed = true;
+                ctx.terminal.note(&format!("Removed completion from {}", path.display()));
+            }
+            Ok(false) => {}
+            // The usual profile decides the outcome; another one that cannot be edited is only said.
+            Err(error) if index == 0 => failed = Some(error),
+            Err(error) => ctx.terminal.note(&error.message),
+        }
+    }
+    if let Some(error) = failed {
+        return Err(error);
+    }
+    if let (false, Some(path)) = (removed, paths.first()) {
+        ctx.terminal.note(&format!("No completion in {}", path.display()));
+    }
     Ok(())
 }

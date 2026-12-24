@@ -100,7 +100,13 @@ impl From<clap::Error> for CliError {
         let text = error.to_string();
         let said = text.split("\n\nUsage:").next().unwrap_or_default();
         let said = said.split("\n\nFor more information").next().unwrap_or_default();
-        let message = said.lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ");
+        let message = said
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+            .replace(" tip: ", "; tip: ");
         Self::usage("usage", message.trim_start_matches("error: "))
     }
 }
@@ -136,6 +142,11 @@ mod tests {
         let missing = CliError::from(command.try_get_matches_from(["x"]).unwrap_err());
         assert_eq!(missing.message, "the following required arguments were not provided: <id>");
         assert_eq!(missing.exit, Exit::Usage);
+
+        let command = clap::Command::new("x").arg(clap::Arg::new("id"));
+        let unknown = CliError::from(command.try_get_matches_from(["x", "--nope"]).unwrap_err());
+        let said = "unexpected argument '--nope' found; tip: to pass '--nope' as a value, use '-- --nope'";
+        assert_eq!(unknown.message, said);
     }
 
     #[test]

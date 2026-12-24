@@ -320,7 +320,7 @@ impl ApiClient {
 
     pub(super) fn api_failure(&self, wire: &Wire, error: &ApiError) -> CliError {
         let message = match error.code.as_str() {
-            "approval_denied" => "You refused this request, so it did not run.".to_owned(),
+            "approval_denied" => "You refused this request.".to_owned(),
             _ if error.status == 401 && matches!(self.auth, Auth::Key(_)) => {
                 format!("The API key was refused: {} (HTTP 401)", error.message)
             }

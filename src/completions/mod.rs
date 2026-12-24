@@ -12,14 +12,22 @@ use crate::store::fs;
 
 /// The shell and the profile this run writes to. `wanted` is `--shell`.
 pub fn target(wanted: Option<Shell>) -> Result<(Shell, PathBuf), CliError> {
+    let (shell, os, places) = find(wanted)?;
+    Ok((shell, shell::profile_path(shell, os, &places)))
+}
+
+/// Every profile the block may be in, the one of [`target`] first.
+pub fn installed(wanted: Option<Shell>) -> Result<Vec<PathBuf>, CliError> {
+    let (shell, os, places) = find(wanted)?;
+    Ok(shell::profiles(shell, os, &places))
+}
+
+fn find(wanted: Option<Shell>) -> Result<(Shell, Os, Places), CliError> {
     let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
     let dir = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
     let home = dirs::home_dir().ok_or_else(|| CliError::failed("no_home", "No home folder found"))?;
     let places = Places {
-        bash_login: [".bash_profile", ".bash_login", ".profile"]
-            .map(|name| home.join(name))
-            .into_iter()
-            .find(|p| p.exists()),
+        bash_login: shell::BASH_LOGIN.map(|name| home.join(name)).into_iter().find(|p| p.exists()),
         home,
         documents: dirs::document_dir(),
         zdotdir: dir("ZDOTDIR"),
@@ -31,7 +39,7 @@ pub fn target(wanted: Option<Shell>) -> Result<(Shell, PathBuf), CliError> {
     let shell = wanted
         .or_else(|| shell::detect(os, &places))
         .ok_or_else(|| CliError::usage("unknown_shell", "Name your shell with --shell bash|zsh|fish|powershell"))?;
-    Ok((shell, shell::profile_path(shell, os, &places)))
+    Ok((shell, os, places))
 }
 
 fn refused(path: &Path, error: BlockError) -> CliError {
@@ -96,6 +104,25 @@ mod tests {
         assert!(!install(Shell::Zsh, &path).unwrap());
         assert!(uninstall(&path).unwrap());
         assert_eq!(std::fs::read(&path).unwrap(), b"");
+    }
+
+    #[test]
+    fn a_block_left_in_another_login_profile_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let places = Places { home: dir.path().into(), ..Places::default() };
+        let (old, newer) = (dir.path().join(".profile"), dir.path().join(".bash_profile"));
+        std::fs::write(&old, "x\n").unwrap();
+        assert!(install(Shell::Bash, &old).unwrap());
+        std::fs::write(&newer, "y\n").unwrap();
+        // What a run finds once the newer profile exists.
+        let places = Places { bash_login: Some(newer.clone()), ..places };
+        let removed: Vec<PathBuf> = shell::profiles(Shell::Bash, Os::MacOs, &places)
+            .into_iter()
+            .filter(|path| uninstall(path).unwrap())
+            .collect();
+        assert_eq!(removed, std::slice::from_ref(&old));
+        assert_eq!(std::fs::read(&old).unwrap(), b"x\n");
+        assert_eq!(std::fs::read(&newer).unwrap(), b"y\n");
     }
 
     #[cfg(unix)]

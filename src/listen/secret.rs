@@ -47,7 +47,7 @@ fn generate() -> Result<Secret, CliError> {
 pub fn announcement(secret: &Secret, origin: Origin) -> String {
     let lasts = match origin {
         Origin::Environment => return format!("Events are signed with {VARIABLE}."),
-        Origin::Saved => "It stays the same on this computer.",
+        Origin::Saved => "It stays the same on this computer until you sign out.",
         Origin::ThisRun => "It is new on every run; set HSRCPAY_WEBHOOK_SECRET here to keep one.",
     };
     format!(

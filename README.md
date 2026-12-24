@@ -55,6 +55,20 @@ hsrcpay customers update <CUSTOMER_ID> --phone null    # clears a field that can
 Every body field has a flag. `--data <json>`, `--data @file` or `--data -` gives the whole body, and single flags win
 over it. Secrets and card data are taken only from a file or stdin.
 
+## Webhooks on your machine
+
+```sh
+hsrcpay webhooks listen --forward-to localhost:3000/webhooks
+hsrcpay webhooks listen --forward-to 3000 --events payment.succeeded,refund.created
+```
+
+Forwards the events of the account (sandbox, or live with `--live`) to your app, signed like real deliveries, until
+Ctrl-C. A failed forward is reported and not repeated.
+
+The signing secret is shown at start; set it as `HSRCPAY_WEBHOOK_SECRET` in your app. With a sign-in it is kept on this
+computer until `hsrcpay logout`; without one it is new on every run. Set `HSRCPAY_WEBHOOK_SECRET` for the CLI to sign
+with a secret of your own.
+
 ## Any route: `api`
 
 ```sh
@@ -80,6 +94,7 @@ as one JSON object on stderr.
 | --- | --- |
 | `HSRCPAY_API_KEY` | secret key to use |
 | `HSRCPAY_ACCOUNT` | account to work on |
+| `HSRCPAY_WEBHOOK_SECRET` | signing secret of `webhooks listen` |
 | `HSRCPAY_API_URL` | API address (https; http for localhost only) |
 | `HSRCPAY_CONFIG_DIR` | where settings are kept |
 | `NO_COLOR` | no colors |
@@ -103,6 +118,7 @@ hsrcpay completions uninstall
 | `src/store/` | keychain or file, `config.json` |
 | `src/output/` | tables and JSON |
 | `src/completions/` | shell profiles |
+| `src/listen/` | `webhooks listen`: event stream, signing, forwarding |
 | `tests/` | the real binary against a local fake API |
 
 ### Commands are files
@@ -138,7 +154,6 @@ cargo fmt --check
 
 ## Not built
 
-- `webhooks listen` (forwarding events to a local server).
 - Released binaries and package registry installs.
 - Commands for the operations listed in `src/api/catalog/left_out.rs`, such as members, account transfers and card
   payments.

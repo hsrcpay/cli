@@ -26,15 +26,19 @@ pub fn path_id(url: &Url) -> Option<&str> {
     segments.find(|segment| segment.contains('_') && *segment != "card_lookup")
 }
 
+/// The value the server reads: of a repeated key, the last one.
+fn query(url: &Url, name: &str) -> Option<String> {
+    url.query_pairs().filter(|(key, _)| key == name).last().map(|(_, value)| value.into_owned())
+}
+
 /// Whether the server runs this in the sandbox: it reads `test_` in the id of the path or in the query, never the
 /// body. Later ids of a path are not read.
 pub fn is_sandbox_target(url: &Url) -> bool {
     path_id(url).is_some_and(is_sandbox_id)
-        || url.query_pairs().any(|(key, value)| match &*key {
-            "account_id" | "accountId" | "token" => is_sandbox_id(&value),
-            "sandbox_mode" | "sandboxMode" => value.eq_ignore_ascii_case("true"),
-            _ => false,
-        })
+        || ["account_id", "accountId", "token"].iter().any(|key| query(url, key).is_some_and(|v| is_sandbox_id(&v)))
+        || ["sandbox_mode", "sandboxMode"]
+            .iter()
+            .any(|key| query(url, key).is_some_and(|v| v.eq_ignore_ascii_case("true")))
 }
 
 /// `amount currency` of the body, as sent.
@@ -88,6 +92,7 @@ mod tests {
             "/v1/x?token=cs_test_1",
             "/v1/x?sandbox_mode=TRUE",
             "/v1/x?sandboxMode=true",
+            "/v1/x?sandbox_mode=false&sandbox_mode=true",
         ] {
             assert!(is_sandbox_target(&url(yes)), "{yes}");
         }
@@ -98,6 +103,8 @@ mod tests {
             "/v1/x?q=test_",
             "/v1/x?sandbox_mode=1",
             "/v1/x?sandbox_mode=false",
+            "/v1/payments/pay_1/refund?sandbox_mode=true&sandbox_mode=false",
+            "/v1/x?token=a_test_1&token=b",
         ] {
             assert!(!is_sandbox_target(&url(no)), "{no}");
         }

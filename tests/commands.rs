@@ -418,3 +418,18 @@ fn required_flags_come_first() {
     assert!(at("<WALLET_ID>") < at("Required:") && at("Required:") < at("--amount"), "{help}");
     assert!(at("--amount") < at("Optional:") && at("Optional:") < at("--description"), "{help}");
 }
+
+#[test]
+fn malformed_json_of_a_flag_is_not_repeated() {
+    let (api, machine) = api(|_| Reply::ok(json!({})));
+    for (args, expected) in [
+        (["payments", "create", "--metadata", r#"{"note":"typed_example""#], "--metadata expects a JSON object"),
+        (["webhooks", "create", "--enabled-events", "typed_example"], "--enabled-events expects a JSON array"),
+    ] {
+        let out = machine.run_with(&[&args[..], &["-o", "json"]].concat(), &KEY);
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.error()["message"].as_str().unwrap().starts_with(expected), "{out:?}");
+        assert!(!out.stderr.contains("typed_example"), "{out:?}");
+    }
+    assert!(api.requests().is_empty());
+}

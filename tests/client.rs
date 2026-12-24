@@ -182,6 +182,16 @@ async fn waiting_ends_when_the_approval_expires_or_is_refused() {
     let ctx = context(&api, false, &Person::answering(""), &FastClock::new());
     let error = call(&ctx, refund(Method::POST)).await.unwrap_err();
     assert_eq!((error.exit, error.code.as_str()), (Exit::Failed, "approval_denied"));
+    assert_eq!(error.message, "You refused this request.");
+}
+
+#[tokio::test]
+async fn a_refusal_after_a_lost_answer_still_says_the_write_may_have_run() {
+    let api = refusing(vec![unavailable, |_| Reply::error(403, "approval_denied", Value::Null)]);
+    let ctx = context(&api, false, &Person::answering(""), &FastClock::new());
+    let error = call(&ctx, refund(Method::POST)).await.unwrap_err();
+    assert_eq!((error.exit, error.code.as_str()), (Exit::Failed, "approval_denied"));
+    assert!(error.message.contains("MAY have run") && !error.message.contains("did not run"), "{}", error.message);
 }
 
 /// A sign-in that chose `ac_1`, against `api`.
@@ -311,4 +321,14 @@ async fn a_sign_in_reads_live_data_only_with_the_live_flag() {
         call(&ctx, Request::get(target, "Read")).await.unwrap();
     }
     assert_eq!(api.requests().len(), 3);
+}
+
+#[tokio::test]
+async fn a_repeated_query_key_cannot_pass_live_data_off_as_sandbox() {
+    let api = refusing(vec![]);
+    let (_machine, ctx) = signed_in(&api, false, &Person::away());
+    let target = "/v1/payments/pay_1/refund?sandbox_mode=true&sandbox_mode=false";
+    let error = call(&ctx, post(target, json!({}))).await.unwrap_err();
+    assert_eq!(error.code, "live_flag_required");
+    assert!(api.requests().is_empty());
 }

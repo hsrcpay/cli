@@ -167,9 +167,14 @@ fn logout_revokes_and_forgets() {
     let api = identity.serve();
     let machine = Machine::new(&api.url);
     machine.signed_in(&identity, 600, Some("ac_1"));
+    let secrets = machine.dir.path().join("webhook-secrets.json");
+    let saved = json!({ api.url.as_str(): "whsec_example", "https://a.example": "whsec_other_example" });
+    std::fs::write(&secrets, saved.to_string()).unwrap();
 
     let out = machine.run(&["logout"]);
     assert_eq!(out.code, 0, "{out:?}");
+    let kept: Value = serde_json::from_slice(&std::fs::read(&secrets).unwrap()).unwrap();
+    assert_eq!(kept, json!({ "https://a.example": "whsec_other_example" }));
     let form = api.requests_to("/v1/oauth/revoke")[0].form();
     assert_eq!((form["token"].clone(), form["client_id"].as_str()), (refresh(1), "hsrcpay_cli"));
     assert_eq!(machine.saved_login(), Value::Null);

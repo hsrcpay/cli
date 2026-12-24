@@ -38,7 +38,7 @@ pub(super) fn field_id(name: &str) -> String {
     format!("field.{name}")
 }
 
-fn flag(field: &Field) -> String {
+pub(super) fn flag(field: &Field) -> String {
     let name = field.name.replace('_', "-").to_ascii_lowercase();
     // The file of an upload is what `--file` is reserved for.
     if field.kind != Kind::File && RESERVED.contains(&name.as_str()) { format!("field-{name}") } else { name }
@@ -105,6 +105,9 @@ fn field_arg(field: &Field) -> Arg {
         }
         let parser = PossibleValuesParser::new(values);
         arg.value_parser(parser.map(move |text| if nullable && text == "null" { Value::Null } else { text.into() }))
+    } else if matches!(kind, Kind::Object | Kind::Array) {
+        // Read after clap, whose "invalid value" error repeats what was typed.
+        arg
     } else {
         arg.value_parser(move |text: &str| parse_field(kind, nullable, text))
     }

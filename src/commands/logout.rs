@@ -5,7 +5,7 @@ use crate::auth::{refresh, tokens};
 use crate::context::Context;
 use crate::error::CliError;
 use crate::store::config::OriginConfig;
-use crate::store::{blocking, credentials};
+use crate::store::{blocking, credentials, webhook_secrets};
 
 pub fn command() -> Command {
     Command::default().about("Sign out and end the connection")
@@ -31,7 +31,9 @@ pub async fn run(_matches: &ArgMatches, ctx: &Context) -> Result<(), CliError> {
     };
     blocking(move || {
         store.delete(&origin)?;
-        config.update(&origin, |entry| *entry = OriginConfig::default())
+        let forgotten = webhook_secrets::delete(kind, config.dir(), &origin);
+        config.update(&origin, |entry| *entry = OriginConfig::default())?;
+        forgotten
     })
     .await?;
 

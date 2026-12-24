@@ -46,6 +46,17 @@ pub struct Places {
     pub ps_module_path: Option<String>,
 }
 
+/// The login profiles of bash, of which it reads the first that exists.
+pub const BASH_LOGIN: [&str; 3] = [".bash_profile", ".bash_login", ".profile"];
+
+const POWERSHELL_7: &str = "PowerShell";
+const WINDOWS_POWERSHELL: &str = "WindowsPowerShell";
+const PS_PROFILE: &str = "Microsoft.PowerShell_profile.ps1";
+
+fn documents(places: &Places) -> PathBuf {
+    places.documents.clone().unwrap_or_else(|| places.home.join("Documents"))
+}
+
 /// The shell of this session, from `SHELL`; on Windows without it, PowerShell.
 pub fn detect(os: Os, places: &Places) -> Option<Shell> {
     let Some(path) = places.shell.as_deref() else {
@@ -80,15 +91,34 @@ pub fn profile_path(shell: Shell, os: Os, places: &Places) -> PathBuf {
         Shell::Fish => config().join("fish").join("config.fish"),
         Shell::Powershell => {
             let folder = if os == Os::Windows {
-                let documents = places.documents.clone().unwrap_or_else(|| home.join("Documents"));
-                let edition = if is_powershell_7(places, &documents) { "PowerShell" } else { "WindowsPowerShell" };
+                let documents = documents(places);
+                let edition = if is_powershell_7(places, &documents) { POWERSHELL_7 } else { WINDOWS_POWERSHELL };
                 documents.join(edition)
             } else {
                 config().join("powershell")
             };
-            folder.join("Microsoft.PowerShell_profile.ps1")
+            folder.join(PS_PROFILE)
         }
     }
+}
+
+/// Every profile that may hold the block: [`profile_path`] first, then those another setup would have written.
+pub fn profiles(shell: Shell, os: Os, places: &Places) -> Vec<PathBuf> {
+    let others = match (shell, os) {
+        (Shell::Bash, Os::MacOs) => BASH_LOGIN.map(|name| places.home.join(name)).to_vec(),
+        (Shell::Powershell, Os::Windows) => {
+            let documents = documents(places);
+            [POWERSHELL_7, WINDOWS_POWERSHELL].map(|edition| documents.join(edition).join(PS_PROFILE)).to_vec()
+        }
+        _ => Vec::new(),
+    };
+    let mut paths = vec![profile_path(shell, os, places)];
+    for path in others {
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    paths
 }
 
 /// The lines that load the completion, only when `hsrcpay` is on `PATH`.
@@ -163,6 +193,34 @@ mod tests {
         let new = Places { ps_module_path: Some(modules.into()), ..old };
         let expected = Path::new(documents).join("PowerShell").join(profile);
         assert_eq!(profile_path(Shell::Powershell, Os::Windows, &new), expected);
+    }
+
+    #[test]
+    fn every_profile_that_may_hold_the_block_is_listed_once() {
+        let login = |name: &str| Path::new("/h").join(name);
+        let existing = Places { bash_login: Some(login(".profile")), ..places() };
+        let expected = [login(".profile"), login(".bash_profile"), login(".bash_login")];
+        assert_eq!(profiles(Shell::Bash, Os::MacOs, &existing), expected);
+        let expected = BASH_LOGIN.map(login);
+        assert_eq!(profiles(Shell::Bash, Os::MacOs, &places()), expected);
+
+        let edition = |folder: &str| Path::new("/h").join("Documents").join(folder).join(PS_PROFILE);
+        let expected = [edition("WindowsPowerShell"), edition("PowerShell")];
+        assert_eq!(profiles(Shell::Powershell, Os::Windows, &places()), expected);
+        let modules = Places { ps_module_path: Some(r"\h\Documents\PowerShell\Modules".into()), ..places() };
+        let expected = [edition("PowerShell"), edition("WindowsPowerShell")];
+        assert_eq!(profiles(Shell::Powershell, Os::Windows, &modules), expected);
+
+        for (shell, os) in [
+            (Shell::Bash, Os::Linux),
+            (Shell::Bash, Os::Windows),
+            (Shell::Zsh, Os::MacOs),
+            (Shell::Fish, Os::Linux),
+            (Shell::Powershell, Os::Linux),
+            (Shell::Powershell, Os::MacOs),
+        ] {
+            assert_eq!(profiles(shell, os, &places()), [profile_path(shell, os, &places())], "{shell:?} {os:?}");
+        }
     }
 
     #[test]

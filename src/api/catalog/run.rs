@@ -5,11 +5,11 @@ use std::collections::HashSet;
 use clap::ArgMatches;
 use serde_json::Value;
 
-use super::args::{field_id, has_flag, path_id};
+use super::args::{field_id, flag, has_flag, path_id};
 use super::files;
 use super::request::{Built, Input, build};
-use super::values::{read_data, refuse_secrets};
-use super::{Operation, Paging, Place, find};
+use super::values::{parse_field, read_data, refuse_secrets};
+use super::{Field, Kind, Operation, Paging, Place, find};
 use crate::accounts;
 use crate::api::{Answer, ApiClient};
 use crate::auth::pkce::random_token;
@@ -37,9 +37,9 @@ fn read_input(operation: &Operation, matches: &ArgMatches) -> Result<Input, CliE
         }
     }
     for field in operation.fields.iter().filter(|field| has_flag(field)) {
-        if let Some(value) = matches.get_one::<Value>(&field_id(&field.name)) {
-            refuse_secrets(&field.name, value)?;
-            input.fields.insert(field.name.clone(), value.clone());
+        if let Some(value) = read_field(field, matches)? {
+            refuse_secrets(&field.name, &value)?;
+            input.fields.insert(field.name.clone(), value);
         }
     }
     if operation.body
@@ -51,6 +51,23 @@ fn read_input(operation: &Operation, matches: &ArgMatches) -> Result<Input, CliE
         input.idempotency_key = matches.get_one::<String>("idempotency-key").cloned();
     }
     Ok(input)
+}
+
+/// The value of a field's flag. JSON comes as typed text and its error never repeats it.
+fn read_field(field: &Field, matches: &ArgMatches) -> Result<Option<Value>, CliError> {
+    let id = field_id(&field.name);
+    let expected = match field.kind {
+        Kind::Object => "object",
+        Kind::Array => "array",
+        _ => return Ok(matches.get_one::<Value>(&id).cloned()),
+    };
+    let read = |text: &String| {
+        parse_field(field.kind, field.nullable, text).map_err(|_| {
+            let message = format!("--{} expects a JSON {expected}; the value given is not one", flag(field));
+            CliError::usage("invalid_argument", message)
+        })
+    };
+    matches.get_one::<String>(&id).map(read).transpose()
 }
 
 /// The account of the request, when it takes one that was not given.
