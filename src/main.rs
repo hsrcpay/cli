@@ -1,23 +1,14 @@
-mod cli;
-mod commands;
-mod error;
-
 use std::process::ExitCode;
+use std::sync::Arc;
 
-use clap::{CommandFactory, Parser};
-
-use crate::cli::Cli;
+use hsrcpay_cli::env::Env;
+use hsrcpay_cli::router;
+use hsrcpay_cli::terminal::SystemTerminal;
 
 #[tokio::main]
 async fn main() -> ExitCode {
     // Answers the shell on Tab and exits; must run before anything prints.
-    clap_complete::CompleteEnv::with_factory(Cli::command).complete();
+    clap_complete::CompleteEnv::with_factory(router::root_command).complete();
 
-    match commands::run(Cli::parse()).await {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("error: {error}");
-            error.exit_code()
-        }
-    }
+    hsrcpay_cli::run(std::env::args_os().collect(), Env::from_process(), Arc::new(SystemTerminal)).await
 }
