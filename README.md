@@ -2,14 +2,34 @@
 
 `hsrcpay`, the command line tool for [HSRCPay](https://hsrcpay.com). Works on macOS, Linux and Windows.
 
-## Install from source
+## Install
 
-Needs Rust 1.89 or newer.
+The package lines work from the first release on, once that store is turned on
+([distribution](docs/distribution.md)). Until then, build from source.
+
+| Where | Command |
+| --- | --- |
+| Homebrew (macOS, Linux) | `brew install hsrcpay/tap/hsrcpay` |
+| Scoop (Windows) | `scoop bucket add hsrcpay https://github.com/hsrcpay/scoop-bucket` then `scoop install hsrcpay/hsrcpay` |
+| winget (Windows) | `winget install HSRCPay.CLI` |
+| npm, pnpm, yarn, bun | `npm install -g @hsrcpay/cli` (`pnpm add -g`, `yarn global add`, `bun add -g`) |
+| Cargo | `cargo install hsrcpay-cli --locked` |
+| Script (macOS, Linux) | `curl -fsSL https://github.com/hsrcpay/cli/releases/latest/download/install.sh \| sh` |
+| Debian, Ubuntu | download the `.deb` from the [releases](https://github.com/hsrcpay/cli/releases), then `sudo apt install ./hsrcpay_<version>_<amd64 or arm64>.deb` |
+| Fedora, RHEL | download the `.rpm` from the [releases](https://github.com/hsrcpay/cli/releases), then `sudo dnf install ./hsrcpay-<version>-1.<x86_64 or aarch64>.rpm` |
+
+The script installs to `~/.local/bin`; `... | sh -s -- --dir <folder> --version <version>` changes that.
+
+From source (Rust 1.89 or newer):
 
 ```sh
 git clone https://github.com/hsrcpay/cli && cd cli
 cargo install --path . --locked
 ```
+
+## The short name `hpy`
+
+Every install gives `hsrcpay` and `hpy`. They are the same program; help, errors and these docs say `hsrcpay`.
 
 ## Sign in
 
@@ -106,6 +126,8 @@ hsrcpay completions install     # Tab completion for bash, zsh, fish or PowerShe
 hsrcpay completions uninstall
 ```
 
+Completion works for `hsrcpay` and `hpy`.
+
 ## Code
 
 | Path | Holds |
@@ -120,6 +142,7 @@ hsrcpay completions uninstall
 | `src/completions/` | shell profiles |
 | `src/listen/` | `webhooks listen`: event stream, signing, forwarding |
 | `tests/` | the real binary against a local fake API |
+| `packaging/` | the store packages of a release |
 
 ### Commands are files
 
@@ -157,11 +180,14 @@ cargo fmt --check
 
 1. Set `version` in `Cargo.toml`, run `cargo check` so that `Cargo.lock` follows, and commit both.
 2. Push the tag `v<version>`.
-3. CI builds the binaries and makes a draft release on GitHub. A person publishes it.
+3. CI builds the binaries, the `.deb` and `.rpm` files and `install.sh`, and makes a draft release on GitHub. A person
+   publishes it.
+4. Publishing the release sends it to the stores that are turned on. Prereleases go to no store.
+   See [distribution](docs/distribution.md).
 
 ## Not built
 
-- Published binaries and package registry installs.
+- An apt or yum repository, homebrew/core, AUR, Chocolatey and Snap ([why](docs/distribution.md#not-done)).
 - Commands for the operations listed in `src/api/catalog/left_out.rs`, such as members, account transfers and card
   payments.
 

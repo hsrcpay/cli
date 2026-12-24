@@ -2,16 +2,26 @@
 name = "hsrcpay-cli"
 version = "0.1.0"
 edition = "2024"
+default-run = "hsrcpay"
 rust-version = "1.89"
 description = "Command line tool for HSRCPay"
 repository = "https://github.com/hsrcpay/cli"
 homepage = "https://hsrcpay.com"
 license-file = "LICENSE"
-publish = false
+readme = "README.md"
+keywords = ["hsrcpay", "payments", "cli"]
+categories = ["command-line-utilities"]
+# What the published crate holds: enough to build both programs and to run the tests.
+include = ["/src/**", "/build.rs", "/build_support/**", "/examples/**", "/tests/**", "/Cargo.toml", "/LICENSE", "/README.md"]
 
 [[bin]]
 name = "hsrcpay"
 path = "src/main.rs"
+
+# The same program under a shorter name.
+[[bin]]
+name = "hpy"
+path = "src/bin/hpy.rs"
 
 [dependencies]
 aws-lc-rs = "1"

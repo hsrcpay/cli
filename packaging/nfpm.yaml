@@ -1,0 +1,34 @@
+# The .deb and .rpm of a release, made by linux-packages.sh.
+name: hsrcpay
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+version_schema: semver
+section: utils
+priority: optional
+maintainer: HSRCPay <info@hsrcpay.com>
+vendor: Phine Up LLC
+homepage: https://hsrcpay.com
+license: HSRCPAY API Client License v1.0
+description: |
+  Command line tool for HSRCPay.
+  Installs hsrcpay and its short name hpy.
+contents:
+  - src: ${STAGE}/hsrcpay
+    dst: /usr/bin/hsrcpay
+    expand: true
+    file_info:
+      mode: 0755
+  - src: hsrcpay
+    dst: /usr/bin/hpy
+    type: symlink
+  - src: ${STAGE}/LICENSE
+    dst: /usr/share/doc/hsrcpay/copyright
+    expand: true
+    file_info:
+      mode: 0644
+  - src: ${STAGE}/README.md
+    dst: /usr/share/doc/hsrcpay/README.md
+    expand: true
+    file_info:
+      mode: 0644

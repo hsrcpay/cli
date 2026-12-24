@@ -1,4 +1,4 @@
-//! `hsrcpay`, the command line tool for HSRCPay.
+//! `hsrcpay`, the command line tool for HSRCPay. `hpy` is its short name.
 
 pub mod accounts;
 pub mod api;
@@ -26,6 +26,16 @@ use crate::context::Context;
 use crate::error::CliError;
 use crate::global_args::GlobalArgs;
 use crate::output::Format;
+
+/// The whole program, behind both `hsrcpay` and `hpy`.
+#[tokio::main]
+pub async fn start() -> ExitCode {
+    let args: Vec<OsString> = std::env::args_os().collect();
+    // Answers the shell on Tab and exits; must run before anything prints.
+    clap_complete::CompleteEnv::with_factory(router::root_command).shells(completions::names::SHELLS).complete();
+
+    run(args, env::Env::from_process(), Arc::new(terminal::SystemTerminal)).await
+}
 
 /// Parses `args` (with the program name first), runs the command, prints its error and gives the exit code.
 pub async fn run(args: Vec<OsString>, env: env::Env, terminal: Arc<dyn terminal::Terminal>) -> ExitCode {

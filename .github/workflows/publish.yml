@@ -1,0 +1,265 @@
+# Sends a published release to the package stores. A store gets nothing until its variable is "true"
+# (docs/distribution.md). Every job may be run again.
+name: Publish
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of a published release, such as v1.2.3
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release to publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      # Empty for a prerelease, so that no store job runs.
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - name: Check the release
+        id: check
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if ! flags="$(gh release view "$TAG" --json isDraft,isPrerelease --jq '"\(.isDraft) \(.isPrerelease)"')"; then
+            echo "::error::There is no release $TAG"
+            exit 1
+          fi
+          read -r draft prerelease <<< "$flags"
+          if [ "$draft" = true ]; then
+            echo "::error::Release $TAG is still a draft. Publish it first."
+            exit 1
+          fi
+          if [ "$prerelease" = true ] || ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::notice::$TAG is a prerelease: it goes to no store"
+            exit 0
+          fi
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+  homebrew:
+    name: Homebrew tap
+    needs: release
+    if: vars.PUBLISH_HOMEBREW == 'true' && needs.release.outputs.version != ''
+    runs-on: ubuntu-latest
+    environment: stores
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+    steps:
+      - name: Check the secret
+        env:
+          KEY: ${{ secrets.TAP_DEPLOY_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::Set the secret TAP_DEPLOY_KEY of the environment stores (docs/distribution.md)"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: hsrcpay/homebrew-tap
+          ssh-key: ${{ secrets.TAP_DEPLOY_KEY }}
+          path: tap
+      - name: Write the formula
+        run: |
+          python3 packaging/dist.py fetch --version "$VERSION" --out "$RUNNER_TEMP/release"
+          python3 packaging/dist.py render --version "$VERSION" --sums "$RUNNER_TEMP/release/SHA256SUMS" --out "$RUNNER_TEMP/out"
+          python3 packaging/dist.py place "$RUNNER_TEMP/out/homebrew/hsrcpay.rb" tap/Formula/hsrcpay.rb
+      - name: Push
+        working-directory: tap
+        run: |
+          git add Formula/hsrcpay.rb
+          if git diff --cached --quiet; then
+            echo "Nothing to change"
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "hsrcpay $VERSION"
+          git push
+
+  scoop:
+    name: Scoop bucket
+    needs: release
+    if: vars.PUBLISH_SCOOP == 'true' && needs.release.outputs.version != ''
+    runs-on: ubuntu-latest
+    environment: stores
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+    steps:
+      - name: Check the secret
+        env:
+          KEY: ${{ secrets.SCOOP_DEPLOY_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::Set the secret SCOOP_DEPLOY_KEY of the environment stores (docs/distribution.md)"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: hsrcpay/scoop-bucket
+          ssh-key: ${{ secrets.SCOOP_DEPLOY_KEY }}
+          path: bucket-repo
+      - name: Write the manifest
+        run: |
+          python3 packaging/dist.py fetch --version "$VERSION" --out "$RUNNER_TEMP/release"
+          python3 packaging/dist.py render --version "$VERSION" --sums "$RUNNER_TEMP/release/SHA256SUMS" --out "$RUNNER_TEMP/out"
+          python3 packaging/dist.py place "$RUNNER_TEMP/out/scoop/hsrcpay.json" bucket-repo/bucket/hsrcpay.json
+      - name: Push
+        working-directory: bucket-repo
+        run: |
+          git add bucket/hsrcpay.json
+          if git diff --cached --quiet; then
+            echo "Nothing to change"
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "hsrcpay $VERSION"
+          git push
+
+  npm:
+    name: npm
+    needs: release
+    if: vars.PUBLISH_NPM == 'true' && needs.release.outputs.version != ''
+    runs-on: ubuntu-latest
+    environment: stores
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # trusted publishing: no npm token
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Install npm
+        run: npm install --global npm@11.21.3
+      - name: Publish
+        run: python3 packaging/dist.py npm --version "$VERSION" --publish
+
+  winget:
+    name: winget
+    needs: release
+    if: vars.PUBLISH_WINGET == 'true' && needs.release.outputs.version != ''
+    runs-on: ubuntu-latest
+    environment: stores
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+    steps:
+      - name: Check the secret
+        env:
+          TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::error::Set the secret WINGET_TOKEN of the environment stores (docs/distribution.md)"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Is it there already?
+        id: there
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          manifest="https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/h/HSRCPay/CLI/$VERSION/HSRCPay.CLI.yaml"
+          status="$(curl -sS -o /dev/null -w '%{http_code}' "$manifest")"
+          case "$status" in
+            200) echo "winget-pkgs has $VERSION already"; echo "done=true" >> "$GITHUB_OUTPUT"; exit 0 ;;
+            404) ;;
+            *) echo "::error::$manifest answered $status"; exit 1 ;;
+          esac
+          query="repo:microsoft/winget-pkgs is:pr is:open in:title \"HSRCPay.CLI version $VERSION\""
+          open="$(gh api --method GET search/issues -f q="$query" --jq .total_count)"
+          if [ "$open" != 0 ]; then
+            echo "A pull request for $VERSION is open already"
+            echo "done=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Write the manifests
+        if: steps.there.outputs.done != 'true'
+        run: |
+          python3 packaging/dist.py fetch --version "$VERSION" --out "$RUNNER_TEMP/release"
+          python3 packaging/dist.py render --version "$VERSION" --sums "$RUNNER_TEMP/release/SHA256SUMS" --out "$RUNNER_TEMP/out"
+      - name: Download Komac
+        if: steps.there.outputs.done != 'true'
+        env:
+          KOMAC_URL: https://github.com/russellbanks/Komac/releases/download/v2.17.2/komac-2.17.2-x86_64-unknown-linux-gnu.tar.gz
+          KOMAC_SHA256: b03b020eec98acfb0b53e284a6e21815b884be33de6785b97e7a120f0e748966
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/komac.tar.gz" "$KOMAC_URL"
+          echo "$KOMAC_SHA256  $RUNNER_TEMP/komac.tar.gz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/komac"
+          tar -xzf "$RUNNER_TEMP/komac.tar.gz" -C "$RUNNER_TEMP/komac" komac
+      # The token is in this step alone.
+      - name: Open the pull request
+        if: steps.there.outputs.done != 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          "$RUNNER_TEMP/komac/komac" submit "$RUNNER_TEMP/out/winget/manifests/h/HSRCPay/CLI/$VERSION" --yes
+
+  crates:
+    name: crates.io
+    needs: release
+    if: vars.PUBLISH_CRATES == 'true' && needs.release.outputs.version != ''
+    runs-on: ubuntu-latest
+    environment: stores
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # trusted publishing: no crates.io token
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+    steps:
+      - name: Is it there already?
+        id: there
+        run: |
+          status="$(curl -sS -o /dev/null -w '%{http_code}' -A 'hsrcpay-cli-release (https://github.com/hsrcpay/cli)' \
+            "https://crates.io/api/v1/crates/hsrcpay-cli/$VERSION")"
+          case "$status" in
+            200) echo "crates.io has $VERSION already"; echo "done=true" >> "$GITHUB_OUTPUT" ;;
+            404) ;;
+            *) echo "::error::crates.io answered $status"; exit 1 ;;
+          esac
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.there.outputs.done != 'true'
+        with:
+          ref: v${{ needs.release.outputs.version }}
+          persist-credentials: false
+      - name: Install the Rust toolchain
+        if: steps.there.outputs.done != 'true'
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
+        if: steps.there.outputs.done != 'true'
+      - name: Publish
+        if: steps.there.outputs.done != 'true'
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        # No build here: the release built these sources, and build scripts must not see the token.
+        run: cargo publish --locked --no-verify
