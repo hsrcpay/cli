@@ -63,7 +63,14 @@ pub async fn run(matches: &ArgMatches, ctx: &Context) -> Result<(), CliError> {
 
     let client = ctx.api().await?;
     let url = client.api.join(&target)?;
+    // Not in the catalog while unreleased, and `/v1/webhooks/{id}` would take its place.
+    if args.method == Method::GET && url.path().trim_end_matches('/') == WEBHOOK_STREAM {
+        return Err(event_stream("; use `hsrcpay webhooks listen`"));
+    }
     let operation = catalog::route(args.method.as_str(), url.path());
+    if operation.as_ref().is_some_and(|operation| operation.stream) {
+        return Err(event_stream(""));
+    }
     if operation.as_ref().is_some_and(|operation| operation.download) {
         let message = "This route answers with a file; use its command (see --help of that group)";
         return Err(CliError::usage("binary_answer", message));
@@ -94,6 +101,12 @@ pub async fn run(matches: &ArgMatches, ctx: &Context) -> Result<(), CliError> {
     let asked = matches.value_source("output") == Some(ValueSource::CommandLine);
     let format = if asked { ctx.global.output } else { Format::Json };
     Output { format, ..ctx.output() }.print_answer(&answer, &[])
+}
+
+const WEBHOOK_STREAM: &str = "/v1/webhooks/events";
+
+fn event_stream(instead: &str) -> CliError {
+    CliError::usage("event_stream", format!("This route is an event stream, which `api` cannot show{instead}"))
 }
 
 /// Adds the account where the operation takes one and none was given.

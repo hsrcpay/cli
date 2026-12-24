@@ -11,7 +11,7 @@ use tempfile::TempDir;
 use super::api::{Identity, access, refresh};
 
 /// Parts of every secret the fakes use.
-const SECRETS: [&str; 4] = ["hsat_", "hsrt_", "sk_test_", "sk_live_"];
+const SECRETS: [&str; 4] = ["hsat_", "hsrt_", "sk_test_", "sk_example"];
 
 pub struct Machine {
     pub dir: TempDir,

@@ -1,1 +1,1 @@
-pub const ABOUT: &str = "Payment providers HSRCPay supports";
+pub const ABOUT: &str = "See the payment providers HSRCPay supports";

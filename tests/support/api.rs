@@ -111,8 +111,10 @@ fn serve(stream: TcpStream, log: &Mutex<Vec<Got>>, handler: &Handler) {
 
     let reply = handler(&got);
     let extra: String = reply.headers.iter().map(|(name, value)| format!("{name}: {value}\r\n")).collect();
+    let typed = reply.headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("content-type"));
+    let kind = if typed { "" } else { "Content-Type: application/json\r\n" };
     let answer = format!(
-        "HTTP/1.1 {} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n{extra}\r\n{}",
+        "HTTP/1.1 {} X\r\n{kind}Content-Length: {}\r\nConnection: close\r\n{extra}\r\n{}",
         reply.status,
         reply.body.len(),
         reply.body

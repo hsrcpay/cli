@@ -21,7 +21,7 @@ hsrcpay logout
 
 - The sign-in is kept in the system keychain. Without one (headless Linux), use `hsrcpay login --insecure-storage`:
   a file in the config folder (on Unix only your user can read it).
-- `HSRCPAY_API_KEY` (`sk_test_...`, or `sk_live_...` with `--live`) wins over a saved sign-in.
+- `HSRCPAY_API_KEY` (a test key `sk_test_...`, or a live key `sk_...` with `--live`) wins over a saved sign-in.
 - Keys and tokens are never accepted as a flag and never printed.
 
 ## Accounts
@@ -63,7 +63,7 @@ hsrcpay webhooks listen --forward-to 3000 --events payment.succeeded,refund.crea
 ```
 
 Forwards the events of the account (sandbox, or live with `--live`) to your app, signed like real deliveries, until
-Ctrl-C. A failed forward is reported and not repeated.
+Ctrl-C. A failed forward is reported and not repeated. Events that happen while the stream reconnects are not forwarded.
 
 The signing secret is shown at start; set it as `HSRCPAY_WEBHOOK_SECRET` in your app. With a sign-in it is kept on this
 computer until `hsrcpay logout`; without one it is new on every run. Set `HSRCPAY_WEBHOOK_SECRET` for the CLI to sign
@@ -140,6 +140,9 @@ Every operation must have a command or a reason in `src/api/catalog/left_out.rs`
 
 `src/api/catalog/operations.json` comes from the public OpenAPI document:
 
+The document (`v1.json`, OpenAPI) is the one the API reference at [hsrcpay.com](https://hsrcpay.com) is made from. It
+is not part of this repository.
+
 ```sh
 cargo run --example update-catalog -- <path to v1.json>
 ```
@@ -152,8 +155,14 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 ```
 
+## Release
+
+1. Set `version` in `Cargo.toml`, run `cargo check` so that `Cargo.lock` follows, and commit both.
+2. Push the tag `v<version>`.
+3. CI builds the binaries and makes a draft release on GitHub. A person publishes it.
+
 ## Not built
 
-- Released binaries and package registry installs.
+- Published binaries and package registry installs.
 - Commands for the operations listed in `src/api/catalog/left_out.rs`, such as members, account transfers and card
   payments.

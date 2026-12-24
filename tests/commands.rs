@@ -10,7 +10,7 @@ use support::api::{FakeApi, Got, Identity, Reply, live, sandbox};
 use support::binary::Machine;
 
 const KEY: [(&str, &str); 1] = [("HSRCPAY_API_KEY", "sk_test_example")];
-const LIVE_KEY: [(&str, &str); 1] = [("HSRCPAY_API_KEY", "sk_live_example")];
+const LIVE_KEY: [(&str, &str); 1] = [("HSRCPAY_API_KEY", "sk_example")];
 
 fn page(rows: Value, number: u64, pages: u64) -> Reply {
     let body = json!({ "success": true, "message": "success", "data": rows,
@@ -430,6 +430,42 @@ fn malformed_json_of_a_flag_is_not_repeated() {
         assert_eq!(out.code, 2, "{out:?}");
         assert!(out.error()["message"].as_str().unwrap().starts_with(expected), "{out:?}");
         assert!(!out.stderr.contains("typed_example"), "{out:?}");
+    }
+    assert!(api.requests().is_empty());
+}
+
+#[test]
+fn a_field_of_several_shapes_takes_the_values_of_all() {
+    let (api, machine) = api(|_| Reply::ok(json!({})));
+    let args = ["payment-methods", "create", "--kind", "crypto", "--asset", "usdc", "--network", "solana"];
+    let out = machine.run_with(&args, &KEY);
+    assert_eq!(out.code, 0, "{out:?}");
+    let body: Value = serde_json::from_str(&api.requests()[0].body).unwrap();
+    assert_eq!(body, json!({ "kind": "crypto", "asset": "usdc", "network": "solana" }));
+}
+
+#[test]
+fn a_fixed_amount_is_sent_as_a_string() {
+    let (api, machine) = api(|_| Reply::ok(json!({})));
+    let args = ["payment-links", "create", "--name", "Tip", "--currency", "USD", "--amount-mode", "FIXED"];
+    let out = machine.run_with(&[&args[..], &["--fixed-amount", "1000"]].concat(), &KEY);
+    assert_eq!(out.code, 0, "{out:?}");
+    let body: Value = serde_json::from_str(&api.requests()[0].body).unwrap();
+    assert_eq!(body["fixed_amount"], json!("1000"));
+}
+
+#[test]
+fn api_refuses_event_streams() {
+    let (api, machine) = api(|_| Reply::ok(json!({})));
+    for (path, instead) in [("/v1/webhooks/events", "use `hsrcpay webhooks listen`"), ("/v1/payments/pmt_1/events", "")]
+    {
+        let out = machine.run_with(&["api", "GET", path, "-o", "json"], &KEY);
+        assert_eq!(out.code, 2, "{out:?}");
+        let error = out.error();
+        assert_eq!(error["code"], "event_stream", "{out:?}");
+        let message = error["message"].as_str().unwrap();
+        assert!(message.starts_with("This route is an event stream, which `api` cannot show"), "{message}");
+        assert!(message.ends_with(instead), "{message}");
     }
     assert!(api.requests().is_empty());
 }

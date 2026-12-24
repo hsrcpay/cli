@@ -4,6 +4,8 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # A run from a branch builds the binaries and releases nothing.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -22,6 +24,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Compare
+        if: github.ref_type == 'tag'
         run: |
           version="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')"
           if [ "$GITHUB_REF_NAME" != "v$version" ]; then
@@ -74,9 +77,11 @@ jobs:
       - name: Pack
         shell: bash
         run: |
-          name="hsrcpay-$GITHUB_REF_NAME-$TARGET"
+          # A branch name may hold slashes.
+          name="hsrcpay-${GITHUB_REF_NAME//\//-}-$TARGET"
           mkdir -p "$name" dist
           cp README.md "$name/"
+          if [ -f LICENSE ]; then cp LICENSE "$name/"; fi
           if [ "$RUNNER_OS" = "Windows" ]; then
             cp "target/$TARGET/release/hsrcpay.exe" "$name/"
             7z a "dist/$name.zip" "$name"
@@ -93,6 +98,7 @@ jobs:
 
   draft:
     name: Draft release
+    if: github.ref_type == 'tag'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10

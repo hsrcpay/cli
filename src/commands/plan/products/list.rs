@@ -1,4 +1,4 @@
 crate::api_command!(
     "listPlatformProducts",
-    columns: ["id", "name", "lookup_key"]
+    columns: ["id", "name", "prices.lookup_key"]
 );

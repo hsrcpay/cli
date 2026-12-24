@@ -1,1 +1,1 @@
-crate::api_command!("deleteInvoiceLineItem");
+crate::api_command!("deleteInvoiceLineItem", about: "Remove invoice line item");

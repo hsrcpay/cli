@@ -1,4 +1,5 @@
-//! API keys from `HSRCPAY_API_KEY`: the prefix says the mode.
+//! API keys from `HSRCPAY_API_KEY`: the prefix says the mode. Test keys start with `sk_test_`; live keys are
+//! `sk_` without a mode word.
 
 use crate::error::CliError;
 use crate::secret::Secret;
@@ -30,12 +31,12 @@ fn key_mode(key: &Secret) -> Result<Mode, CliError> {
     }
     if key.starts_with("sk_test_") {
         Ok(Mode::Sandbox)
-    } else if key.starts_with("sk_live_") {
+    } else if key.starts_with("sk_") {
         Ok(Mode::Live)
     } else if key.starts_with("pk_") {
         Err(refuse("is a publishable key; use a secret key (sk_...)"))
     } else {
-        Err(refuse("is not a secret key (sk_test_... or sk_live_...)"))
+        Err(refuse("is not a secret key (sk_... or sk_test_...)"))
     }
 }
 
@@ -66,8 +67,8 @@ mod tests {
     #[test]
     fn mode_and_flag_must_agree() {
         assert_eq!(check("sk_test_example", false), Ok(()));
-        assert_eq!(check("sk_live_example", true), Ok(()));
-        assert_eq!(check("sk_live_example", false), Err("live_flag_required".into()));
+        assert_eq!(check("sk_example", true), Ok(()));
+        assert_eq!(check("sk_example", false), Err("live_flag_required".into()));
         assert_eq!(check("sk_test_example", true), Err("live_key_required".into()));
     }
 

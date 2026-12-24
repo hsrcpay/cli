@@ -180,10 +180,14 @@ fn old_names_and_unreleased_commands_are_gone() {
 fn the_catalog_has_no_dashes_or_keys() {
     let text = include_str!("../src/api/catalog/operations.json");
     assert!(!text.contains(['\u{2013}', '\u{2014}']));
-    for prefix in ["sk_live_", "sk_test_", "pk_live_", "pk_test_", "whsec_"] {
-        let found = text
-            .match_indices(prefix)
-            .any(|(at, _)| text[at + prefix.len()..].chars().next().is_some_and(|c| c.is_ascii_alphanumeric()));
+    // A live key is `sk_` and random text, so a prefix only counts where no word ends before it (`risk_score`).
+    for prefix in ["sk_", "pk_", "whsec_"] {
+        let found = text.match_indices(prefix).any(|(at, _)| {
+            let inside = text[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+            let rest = &text[at + prefix.len()..];
+            let rest = rest.strip_prefix("test_").or_else(|| rest.strip_prefix("live_")).unwrap_or(rest);
+            !inside && rest.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+        });
         assert!(!found, "{prefix}");
     }
 }

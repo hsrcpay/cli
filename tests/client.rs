@@ -20,7 +20,7 @@ use support::binary::Machine;
 use support::person::{FastClock, Person};
 
 fn context(api: &FakeApi, live: bool, person: &Arc<Person>, clock: &Arc<FastClock>) -> Context {
-    let key = if live { "sk_live_example" } else { "sk_test_example" };
+    let key = if live { "sk_example" } else { "sk_test_example" };
     let env = Env { api_key: Some(Secret::new(key)), api_url: Some(api.url.clone()), ..Env::default() };
     let global = GlobalArgs { live, ..GlobalArgs::default() };
     Context::new(global, env, person.clone(), clock.clone())

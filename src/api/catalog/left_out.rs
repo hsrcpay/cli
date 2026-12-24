@@ -52,4 +52,9 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
 ];
 
 /// Operations a hand written command calls.
-pub const HAND_WRITTEN: &[(&str, &str)] = &[("listAccounts", "accounts list"), ("getAccount", "accounts get")];
+pub const HAND_WRITTEN: &[(&str, &str)] = &[
+    ("listAccounts", "accounts list"),
+    ("getAccount", "accounts get"),
+    // Not in the catalog while the document says it is not available yet.
+    ("streamWebhookEvents", "webhooks listen"),
+];

@@ -8,13 +8,24 @@ use serde_json::{Map, Value, json};
 const METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
 /// The document does not say that these answer with a file.
 const DOWNLOADS: [&str; 1] = ["downloadDisputeEvidenceFile"];
+/// Event streams, also where the document does not give the content type.
+const STREAMS: [&str; 3] = ["streamCheckoutSessionEventsByToken", "streamPaymentEvents", "streamWebhookEvents"];
 /// These answer with a file as text inside the data.
 const EXPORTS: [&str; 1] = ["exportReport"];
 const UNRELEASED: &str = "Not available yet.";
 /// Help that says more than the document does: operation, field, help.
-const HELP: [(&str, &str, &str); 1] = [("searchAccountResources", "query", "At least 3 characters")];
+const HELP: [(&str, &str, &str); 3] = [
+    ("searchAccountResources", "query", "At least 3 characters"),
+    ("createCustomer", "data", "Takes only an empty object; put your own values in --metadata"),
+    (
+        "createWebhook",
+        "enabled_events",
+        r#"Event types to deliver, for example ["payment.succeeded"]; empty means none"#,
+    ),
+];
 /// Sentences about the insides of the server, which mean nothing on a command line.
-const INTERNAL: [&str; 4] = ["**200**", "DTO", "envelope", "JSON numbers/strings are coerced"];
+const INTERNAL: [&str; 6] =
+    ["**200**", "DTO", "envelope", "JSON numbers/strings are coerced", "System actor only", "actor's default"];
 
 /// The catalog file: one operation on a line, so that one can be read without the others.
 pub fn generate(document: &Value) -> Result<String, String> {
@@ -76,7 +87,9 @@ impl<'a> Document<'a> {
         let body = if json_body.is_null() { &content["multipart/form-data"]["schema"] } else { json_body };
         if !body.is_null() {
             for (name, (schema, required)) in self.properties(body) {
-                fields.push(self.field(id, &name, "body", schema, &Value::Null, required));
+                let mut field = self.field(id, &name, "body", schema, &Value::Null, required);
+                self.merge_shapes(&mut field, body, &name);
+                fields.push(field);
             }
         }
 
@@ -100,6 +113,10 @@ impl<'a> Document<'a> {
         }
         if DOWNLOADS.contains(&id) {
             out.insert("download".into(), true.into());
+        }
+        let streams = !operation["responses"]["200"]["content"]["text/event-stream"].is_null();
+        if streams || STREAMS.contains(&id) {
+            out.insert("stream".into(), true.into());
         }
         if EXPORTS.contains(&id) {
             out.insert("export".into(), true.into());
@@ -139,6 +156,53 @@ impl<'a> Document<'a> {
             out.insert(name.clone(), (field, listed && !self.has_default(field)));
         }
         out
+    }
+
+    /// The schemas `name` has in the shapes of a body.
+    fn variants(&self, schema: &'a Value, name: &str) -> Vec<&'a Value> {
+        let schema = self.resolve(schema);
+        if let Some(shapes) = alternatives(schema) {
+            return shapes.iter().flat_map(|shape| self.variants(shape, name)).collect();
+        }
+        let parts = schema["allOf"].as_array().into_iter().flatten();
+        let inner = parts.flat_map(|part| self.variants(part, name));
+        inner.chain(schema["properties"].get(name)).collect()
+    }
+
+    /// The values `name` may take in any shape of `body`, in document order; empty when a shape takes any text.
+    fn values(&self, body: &'a Value, name: &str) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for schema in self.variants(body, name).into_iter().filter(|schema| !self.is_null(schema)) {
+            let (_, values) = self.kind(self.resolve(schema), "body");
+            if values.is_empty() {
+                return values;
+            }
+            for value in values {
+                if !out.contains(&value) {
+                    out.push(value);
+                }
+            }
+        }
+        out
+    }
+
+    /// A field of several shapes takes the values of all of them, and help that fits only one is left out.
+    fn merge_shapes(&self, field: &mut Value, body: &'a Value, name: &str) {
+        let variants = self.variants(body, name);
+        let Some(field) = field.as_object_mut().filter(|_| variants.len() > 1) else { return };
+        let values = self.values(body, name);
+        if values.is_empty() {
+            field.shift_remove("enum");
+        } else {
+            field.insert("enum".into(), values.into());
+        }
+        let text = |schema: &'a Value| {
+            let resolved = self.resolve(schema);
+            [&schema["description"], &resolved["description"], &resolved["title"]].into_iter().find_map(Value::as_str)
+        };
+        if variants.iter().any(|schema| text(schema) != text(variants[0])) {
+            field.shift_remove("help");
+        }
     }
 
     /// Whether the body takes fields the document does not name.
@@ -302,17 +366,9 @@ fn squash(text: &str) -> String {
     text.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect()
 }
 
-/// ASCII punctuation, no sentence about the server's insides, and no address or setting of a developer machine.
+/// ASCII punctuation, and no sentence about the server's insides.
 fn clean(text: &str) -> String {
-    let mut text = text.replace(['\u{2013}', '\u{2014}'], "-").replace('\u{2019}', "'");
-    if let Some(start) = text.find(" (e.g. http://localhost:")
-        && let Some(end) = text[start..].find(')')
-    {
-        text.replace_range(start..=start + end, "");
-    }
-    if let Some(start) = text.find(" Optional when backend ") {
-        text.truncate(start);
-    }
+    let text = text.replace(['\u{2013}', '\u{2014}'], "-").replace('\u{2019}', "'").replace(" (core shape)", "");
     let internal = |sentence: &str| {
         sentence.trim().trim_end_matches('.') == "Reserved" || INTERNAL.iter().any(|mark| sentence.contains(mark))
     };

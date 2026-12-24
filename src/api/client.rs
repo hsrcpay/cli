@@ -3,7 +3,7 @@
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Method, Url};
 use serde_json::Value;
 
@@ -78,6 +78,8 @@ pub fn http_client(api: &ApiUrl) -> Result<reqwest::Client, CliError> {
     finish(client_builder(api).timeout(Duration::from_secs(60)))
 }
 
+const EVENT_STREAM: &str = "text/event-stream";
+
 /// A stream stays open for minutes, so only silence ends it; heartbeats come every 15 seconds.
 const STREAM_SILENCE: Duration = Duration::from_secs(45);
 
@@ -128,8 +130,15 @@ impl ApiClient {
     /// Like [`Self::call`] for server-sent events: the open answer, which the caller reads. It has no total timeout
     /// and fails after [`STREAM_SILENCE`] without a byte.
     pub async fn stream(&self, request: Request) -> Result<reqwest::Response, CliError> {
-        let http = finish(client_builder(&self.api).read_timeout(STREAM_SILENCE))?;
-        self.run(request, None, http).await
+        let accept = (ACCEPT, HeaderValue::from_static(EVENT_STREAM));
+        let builder = client_builder(&self.api).read_timeout(STREAM_SILENCE);
+        let http = finish(builder.default_headers(HeaderMap::from_iter([accept])))?;
+        let response: reqwest::Response = self.run(request, None, http).await?;
+        let kind = response.headers().get(CONTENT_TYPE).and_then(|value| value.to_str().ok());
+        if !kind.is_some_and(|kind| kind.to_ascii_lowercase().starts_with(EVENT_STREAM)) {
+            return Err(CliError::failed("not_event_stream", "the answer is not an event stream"));
+        }
+        Ok(response)
     }
 
     /// `encoded` is a body that is not the request's JSON: its content type and bytes.
@@ -329,7 +338,8 @@ impl ApiClient {
         let mut failure = CliError::failed(error.code.clone(), message)
             .with("status", error.status)
             .with("param", error.param.clone())
-            .with("request_id", error.request_id.clone());
+            .with("request_id", error.request_id.clone())
+            .with("retry_after", error.retry_after);
         // A conflict is often about the key itself.
         if error.status == 409 {
             failure = failure.with("idempotency_key", wire.idempotency_key.clone());

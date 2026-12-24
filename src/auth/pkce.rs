@@ -9,11 +9,20 @@ use crate::error::CliError;
 
 /// 32 random bytes as 43 base64url characters: a verifier, a state or an idempotency key.
 pub fn random_token() -> Result<String, CliError> {
-    let mut bytes = [0u8; 32];
+    Ok(URL_SAFE_NO_PAD.encode(random_bytes::<32>()?))
+}
+
+/// For the jitter of pauses.
+pub fn random_u64() -> Result<u64, CliError> {
+    Ok(u64::from_le_bytes(random_bytes()?))
+}
+
+fn random_bytes<const N: usize>() -> Result<[u8; N], CliError> {
+    let mut bytes = [0; N];
     SystemRandom::new()
         .fill(&mut bytes)
         .map_err(|_| CliError::failed("no_randomness", "The system gave no random bytes"))?;
-    Ok(URL_SAFE_NO_PAD.encode(bytes))
+    Ok(bytes)
 }
 
 pub fn challenge(verifier: &str) -> String {

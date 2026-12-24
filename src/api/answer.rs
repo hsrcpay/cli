@@ -49,6 +49,8 @@ pub struct ApiError {
     pub param: Option<String>,
     pub request_id: Option<String>,
     pub details: Value,
+    /// Seconds of the `Retry-After` header.
+    pub retry_after: Option<u64>,
 }
 
 impl ApiError {
@@ -65,6 +67,7 @@ impl ApiError {
             param: text(&error["param"]),
             request_id: text(&error["request_id"]),
             details: error["details"].clone(),
+            retry_after: None,
         }
     }
 }

@@ -4,7 +4,6 @@
 mod support;
 
 use std::io::{BufRead, BufReader};
-use std::net::TcpListener;
 use std::process::Child;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
@@ -36,7 +35,8 @@ fn webhook(id: &str) -> String {
 /// One connection: ready, the frames, then the server closes. `retry` is the pause it asks for.
 fn stream(retry: u32, frames: &str) -> Reply {
     let body = format!("retry: {retry}\n{}{frames}", frame("ready", &json!({})));
-    Reply { status: 200, headers: Vec::new(), body }
+    let headers = vec![("Content-Type".to_owned(), "text/event-stream".to_owned())];
+    Reply { status: 200, headers, body }
 }
 
 /// Nothing more, and no reconnect during the test.
@@ -240,6 +240,7 @@ fn a_missing_permission_ends_with_exit_3() {
     let error = out.error();
     assert_eq!((&error["code"], &error["missing"]), (&json!("permission_required"), &json!(["webhook.read"])));
     assert_eq!(api.requests().len(), 1);
+    assert!(!out.stderr.contains("whsec_"), "the secret is not said before the stream opened: {out:?}");
 }
 
 #[test]
@@ -258,12 +259,43 @@ fn a_refusal_ends_the_command_and_bad_arguments_send_nothing() {
 }
 
 #[test]
+fn an_api_without_the_stream_says_so() {
+    let api = FakeApi::start(|_, _| Reply::error(404, "not_found", Value::Null));
+    let machine = Machine::new(&api.url);
+    let out = Listener::start(&machine, &["--forward-to", "1"], &[KEY]).ended();
+    assert_eq!(out.code, 1, "{out:?}");
+    assert!(out.stderr.contains("This API does not offer the webhook event stream yet."), "{out:?}");
+    assert_eq!(api.requests().len(), 1);
+}
+
+#[test]
+fn an_answer_of_another_type_is_no_stream() {
+    let connections = AtomicUsize::new(0);
+    let api = FakeApi::start(move |_, _| match connections.fetch_add(1, Ordering::SeqCst) {
+        0 => Reply::ok(json!({})),
+        1 => stream(100, &webhook("evt_1")),
+        _ => quiet(),
+    });
+    let receiver = app(|_| 200);
+    let machine = Machine::new(&api.url);
+    let listener = Listener::start(&machine, &["--forward-to", &receiver.url], &[KEY]);
+    assert!(listener.line().contains("evt_1  -> 200"));
+    let notes = listener.stop();
+    assert!(notes.contains("No event stream: the answer is not an event stream. Trying again in"), "{notes}");
+    // Lost before it was ever ready is not a reconnection.
+    assert!(!notes.contains("Connected again"), "{notes}");
+    assert!(notes.contains("events of the account of your API key to "), "{notes}");
+    assert_eq!(api.requests()[0].headers["accept"], "text/event-stream");
+}
+
+#[test]
 fn a_target_that_is_down_refuses_or_redirects_is_only_reported() {
-    let port = TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port().to_string();
+    // Nothing listens there, and no test can take it.
+    let port = "1";
     let api = events(vec![webhook("evt_1")]);
     let machine = Machine::new(&api.url);
     let env = [KEY, ("HSRCPAY_WEBHOOK_SECRET", "whsec_example")];
-    let listener = Listener::start(&machine, &["--forward-to", &port, "-o", "json"], &env);
+    let listener = Listener::start(&machine, &["--forward-to", port, "-o", "json"], &env);
     let line: Value = serde_json::from_str(&listener.line()).unwrap();
     assert_eq!((&line["event_id"], &line["type"]), (&json!("evt_1"), &json!("payment.succeeded")));
     assert_eq!(line["status"], Value::Null);
@@ -322,7 +354,7 @@ fn a_server_error_is_tried_again_after_a_pause() {
     let connections = AtomicUsize::new(0);
     let api = FakeApi::start(move |_, _| match connections.fetch_add(1, Ordering::SeqCst) {
         0 => Reply::error(500, "internal_error", Value::Null),
-        1 => Reply { status: 200, headers: Vec::new(), body: String::new() },
+        1 => Reply { body: String::new(), ..stream(100, "") },
         2 => stream(100, &webhook("evt_1")),
         _ => quiet(),
     });
@@ -356,6 +388,31 @@ fn ctrl_c_finishes_the_running_forward_and_exits_0() {
     let out = listener.ended();
     assert_eq!(out.code, 0, "{out:?}");
     assert!(out.stdout.contains("evt_1  -> 200 (") && !out.stdout.contains("evt_2"), "{out:?}");
-    assert!(out.stderr.contains("1 waiting events were not forwarded."), "{out:?}");
+    assert!(out.stderr.contains("1 waiting event was not forwarded."), "{out:?}");
     assert_eq!(receiver.requests().len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_second_ctrl_c_stops_at_once() {
+    let api = events(vec![format!("{}{}", webhook("evt_1"), webhook("evt_2"))]);
+    let receiver = app(|_| {
+        std::thread::sleep(PATIENCE * 3);
+        200
+    });
+    let machine = Machine::new(&api.url);
+    let listener = Listener::start(&machine, &["--forward-to", &receiver.url], &[KEY]);
+    for _ in 0..2000 {
+        if !receiver.requests().is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    listener.interrupt();
+    listener.wait_for_note("Stopping after the running forward; press Ctrl-C again to stop now.");
+    listener.interrupt();
+    let out = listener.ended();
+    assert_eq!(out.code, 0, "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert!(out.stderr.contains("1 waiting event was not forwarded."), "{out:?}");
 }

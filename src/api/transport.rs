@@ -122,7 +122,8 @@ impl ApiClient {
             return P::read(response).await.map_err(no_answer);
         }
         let bytes = response.bytes().await.map_err(no_answer)?;
-        let error = ApiError::parse(status, &parse_body(&bytes));
+        let mut error = ApiError::parse(status, &parse_body(&bytes));
+        error.retry_after = retry_after.map(|after| after.as_secs());
         Err(Failed { failure: Failure::Status(status), retry_after, outcome: Ok(error) })
     }
 }

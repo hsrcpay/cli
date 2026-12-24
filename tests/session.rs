@@ -127,7 +127,7 @@ fn a_key_that_does_not_fit_the_mode_sends_nothing() {
     let api = FakeApi::start(|_, _| Reply::ok(json!([])));
     let machine = Machine::new(&api.url);
     let cases: [(&str, &[&str]); 5] = [
-        ("sk_live_example", &["status"]),
+        ("sk_example", &["status"]),
         ("sk_test_example", &["status", "--live"]),
         ("pk_test_example", &["status"]),
         ("sk_test_example", &["status", "--account", "ac_1"]),
@@ -158,7 +158,7 @@ fn status_checks_an_api_key_with_one_call() {
     assert!(out.json().get("account_id").is_none(), "{out:?}");
     assert!(out.stderr.contains("the API key names"), "{out:?}");
 
-    let out = machine.run_with(&["status", "--live"], &[("HSRCPAY_API_KEY", "sk_live_example")]);
+    let out = machine.run_with(&["status", "--live"], &[("HSRCPAY_API_KEY", "sk_example")]);
     assert_eq!(out.code, 1);
     assert!(out.stderr.contains("The API key was refused"), "{out:?}");
 }

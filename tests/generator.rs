@@ -19,6 +19,15 @@ fn document() -> Value {
     let open = json!({ "anyOf": [
         { "type": "object", "properties": {}, "additionalProperties": false },
         { "type": "object", "additionalProperties": {} } ] });
+    let kind = |value: &str, help: &str| {
+        json!({ "type": "object", "properties": {
+            "kind": { "type": "string", "enum": [value], "description": help },
+            "same": { "type": "string", "enum": ["x", value], "description": "In every shape" },
+            "text": { "type": "string", "enum": [value] } } })
+    };
+    let mut any = kind("c", "C");
+    any["properties"] = json!({ "text": { "type": "string" } });
+    let kinds = json!({ "oneOf": [kind("a", "A"), kind("b", "B"), any] });
     let request = |schema: &Value| json!({ "content": { "application/json": { "schema": schema } } });
     let answer = json!({ "202": { "content": { "application/json": { "schema": { "properties": { "data": {
         "type": "array", "items": { "properties": {
@@ -30,10 +39,15 @@ fn document() -> Value {
                     { "type": "string" }, { "type": "array", "items": { "enum": ["on", "off"] } } ] } },
                 { "name": "since", "in": "query", "schema": {} } ] },
             "post": { "operationId": "createThing", "summary": "Create a thing",
-                "description": "Makes one. The **200** envelope is a DTO. Reserved. It\u{2019}s kept.",
+                "description": "Makes one (core shape). The **200** envelope is a DTO. Reserved. System actor only here. \
+                    Or the actor's default. It\u{2019}s kept.",
                 "requestBody": request(&body), "responses": answer } },
         "/v1/shapes": { "post": { "operationId": "shape", "requestBody": request(&shapes) } },
         "/v1/open": { "post": { "operationId": "open", "requestBody": request(&open) } },
+        "/v1/kinds": { "post": { "operationId": "kinds", "requestBody": request(&kinds) } },
+        "/v1/feed": { "get": { "operationId": "feed", "responses": { "200": { "content": {
+            "text/event-stream": { "schema": {} } } } } } },
+        "/v1/payments/{id}/events": { "get": { "operationId": "streamPaymentEvents" } },
         "/v1/later": { "get": { "operationId": "later", "description": "Not available yet. Soon." } } } })
 }
 
@@ -72,4 +86,15 @@ fn a_small_document() {
     assert_eq!(field("shape", "a")["required"], true);
     assert!(field("shape", "b").get("required").is_none());
     assert_eq!(catalog["open"]["open"], true);
+
+    // Every shape's values, in document order; help that fits only one shape is dropped.
+    assert_eq!(field("kinds", "kind"), json!({ "name": "kind", "in": "body", "type": "string", "enum": ["a", "b"] }));
+    assert_eq!(field("kinds", "same")["enum"], json!(["x", "a", "b"]));
+    assert_eq!(field("kinds", "same")["help"], "In every shape");
+    // One shape takes any text.
+    assert!(field("kinds", "text").get("enum").is_none());
+
+    assert_eq!(catalog["feed"]["stream"], true);
+    assert_eq!(catalog["streamPaymentEvents"]["stream"], true);
+    assert!(catalog["listThings"].get("stream").is_none());
 }

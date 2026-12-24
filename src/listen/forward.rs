@@ -1,5 +1,6 @@
 //! Sends the waiting events to the target, one at a time and in order.
 
+use std::cell::Cell;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -9,14 +10,13 @@ use tokio::sync::{mpsc, watch};
 
 use super::report::{self, Delivery};
 use super::signature;
-use super::source::Event;
+use super::source::{Event, Waiting};
 use crate::api::url::is_loopback;
 use crate::clock::Clock;
 use crate::context::Context;
 use crate::error::{CliError, cause};
 use crate::output::Format;
 use crate::secret::Secret;
-use crate::terminal::Terminal;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -26,7 +26,6 @@ pub struct Forwarder {
     secret: Secret,
     format: Format,
     clock: Arc<dyn Clock>,
-    terminal: Arc<dyn Terminal>,
 }
 
 impl Forwarder {
@@ -42,24 +41,28 @@ impl Forwarder {
         let http = builder
             .build()
             .map_err(|error| CliError::failed("tls_unavailable", format!("Cannot set up HTTPS: {error}")))?;
-        let (clock, terminal) = (ctx.clock.clone(), ctx.terminal.clone());
-        Ok(Self { http, target, secret, format: ctx.global.output, clock, terminal })
+        Ok(Self { http, target, secret, format: ctx.global.output, clock: ctx.clock.clone() })
     }
 
-    /// Until `stopped` says so; the forward under way is finished first.
-    pub async fn run(self, mut waiting: mpsc::Receiver<Event>, mut stopped: watch::Receiver<bool>) {
+    /// Until `stopped` says so; the forward under way, which `busy` tells of, is finished first.
+    pub async fn run(
+        &self,
+        waiting: &mut mpsc::Receiver<Waiting>,
+        mut stopped: watch::Receiver<bool>,
+        busy: &Cell<bool>,
+    ) {
         loop {
-            let event = tokio::select! {
+            let next = tokio::select! {
                 biased;
                 _ = stopped.wait_for(|stop| *stop) => break,
-                event = waiting.recv() => event,
+                next = waiting.recv() => next,
             };
-            let Some(event) = event else { break };
+            // The room of the event is taken until the target answered.
+            let Some(Waiting { event, _room }) = next else { break };
+            busy.set(true);
             let delivery = self.forward(event).await;
+            busy.set(false);
             report::print(self.format, self.clock.now(), &delivery);
-        }
-        if !waiting.is_empty() {
-            self.terminal.note(&format!("{} waiting events were not forwarded.", waiting.len()));
         }
     }
 

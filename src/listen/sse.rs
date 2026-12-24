@@ -26,9 +26,8 @@ pub struct Parser {
 }
 
 impl Parser {
-    /// What `bytes` completed.
-    pub fn push(&mut self, bytes: &[u8]) -> Result<Vec<Item>, TooLarge> {
-        let mut items = Vec::new();
+    /// Adds to `items` what `bytes` completed; also what came before a frame that is too large.
+    pub fn push(&mut self, bytes: &[u8], items: &mut Vec<Item>) -> Result<(), TooLarge> {
         for &byte in bytes {
             let after_return = std::mem::replace(&mut self.after_return, byte == b'\r');
             match byte {
@@ -42,7 +41,7 @@ impl Parser {
                 }
             }
         }
-        Ok(items)
+        Ok(())
     }
 
     fn end_line(&mut self) -> Option<Item> {
@@ -97,9 +96,14 @@ mod tests {
         vec![retry, event("ready", "{}"), event("webhook", "one\ntwo\n é"), event("message", "x")]
     }
 
+    fn push(parser: &mut Parser, bytes: &[u8]) -> Result<Vec<Item>, TooLarge> {
+        let mut items = Vec::new();
+        parser.push(bytes, &mut items).map(|()| items)
+    }
+
     #[test]
     fn reads_fields_line_ends_and_comments() {
-        assert_eq!(Parser::default().push(STREAM.as_bytes()).unwrap(), expected());
+        assert_eq!(push(&mut Parser::default(), STREAM.as_bytes()).unwrap(), expected());
     }
 
     #[test]
@@ -107,29 +111,37 @@ mod tests {
         let bytes = STREAM.as_bytes();
         for at in 0..=bytes.len() {
             let mut parser = Parser::default();
-            let mut items = parser.push(&bytes[..at]).unwrap();
-            items.extend(parser.push(&bytes[at..]).unwrap());
+            let mut items = push(&mut parser, &bytes[..at]).unwrap();
+            items.extend(push(&mut parser, &bytes[at..]).unwrap());
             assert_eq!(items, expected(), "split at {at}");
         }
         let mut parser = Parser::default();
-        let items: Vec<Item> = bytes.iter().flat_map(|byte| parser.push(&[*byte]).unwrap()).collect();
+        let items: Vec<Item> = bytes.iter().flat_map(|byte| push(&mut parser, &[*byte]).unwrap()).collect();
         assert_eq!(items, expected());
     }
 
     #[test]
     fn an_unfinished_frame_gives_nothing() {
-        assert_eq!(Parser::default().push(b"event: webhook\ndata: x\n").unwrap(), []);
+        assert_eq!(push(&mut Parser::default(), b"event: webhook\ndata: x\n").unwrap(), []);
     }
 
     #[test]
     fn a_frame_has_a_size_limit() {
         let mut parser = Parser::default();
-        assert_eq!(parser.push(&vec![b'a'; MAX_FRAME]), Ok(vec![]));
-        assert_eq!(parser.push(b"a"), Err(TooLarge));
+        assert_eq!(push(&mut parser, &vec![b'a'; MAX_FRAME]), Ok(vec![]));
+        assert_eq!(push(&mut parser, b"a"), Err(TooLarge));
 
         let mut parser = Parser::default();
         let line = [b"data: ".as_slice(), &vec![b'a'; MAX_FRAME / 4], b"\n"].concat();
-        let pushed: Result<Vec<_>, _> = (0..4).map(|_| parser.push(&line)).collect();
+        let pushed: Result<Vec<_>, _> = (0..4).map(|_| push(&mut parser, &line)).collect();
         assert_eq!(pushed, Err(TooLarge));
+    }
+
+    #[test]
+    fn events_before_a_frame_that_is_too_large_are_kept() {
+        let chunk = [b"data: x\n\n".as_slice(), &vec![b'a'; MAX_FRAME + 1]].concat();
+        let mut items = Vec::new();
+        assert_eq!(Parser::default().push(&chunk, &mut items), Err(TooLarge));
+        assert_eq!(items, [event("message", "x")]);
     }
 }

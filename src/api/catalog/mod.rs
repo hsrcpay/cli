@@ -88,6 +88,9 @@ pub struct Operation {
     /// Answers with a file.
     #[serde(default)]
     pub download: bool,
+    /// Answers with server-sent events.
+    #[serde(default)]
+    pub stream: bool,
     /// Answers with a file as text inside the data.
     #[serde(default)]
     pub export: bool,

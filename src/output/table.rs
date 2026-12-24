@@ -1,5 +1,7 @@
 //! Text tables for people. Pure.
 
+use std::borrow::Cow;
+
 use serde_json::{Map, Value};
 
 use super::sanitize;
@@ -19,12 +21,19 @@ pub fn cell(value: &Value) -> String {
     }
 }
 
-/// The value of a column; `plan.name` is `name` inside `plan`.
-fn field<'a>(row: &'a Map<String, Value>, column: &str) -> Option<&'a Value> {
-    row.get(column).or_else(|| {
-        let (outer, inner) = column.split_once('.')?;
-        row.get(outer)?.get(inner)
-    })
+/// The value of a column; `plan.name` is `name` inside `plan`, or inside every entry when `plan` is a list.
+fn field<'a>(row: &'a Map<String, Value>, column: &str) -> Option<Cow<'a, Value>> {
+    if let Some(value) = row.get(column) {
+        return Some(Cow::Borrowed(value));
+    }
+    let (outer, inner) = column.split_once('.')?;
+    match row.get(outer)? {
+        Value::Array(entries) => {
+            let values = entries.iter().filter_map(|entry| entry.get(inner)).filter(|value| !value.is_null());
+            Some(Cow::Owned(Value::Array(values.cloned().collect())))
+        }
+        value => value.get(inner).map(Cow::Borrowed),
+    }
 }
 
 /// The wanted columns that some row has; else the default ones; else the fields of the first row.
@@ -53,7 +62,9 @@ pub fn list(rows: &[Value], wanted: &[&str]) -> String {
     let columns = columns(&objects, wanted);
     let mut table = vec![columns.iter().map(|name| sanitize::line(name).to_uppercase()).collect::<Vec<_>>()];
     table.extend(
-        objects.iter().map(|row| columns.iter().map(|c| field(row, c).map(cell).unwrap_or_default()).collect()),
+        objects
+            .iter()
+            .map(|row| columns.iter().map(|c| field(row, c).map(|value| cell(&value)).unwrap_or_default()).collect()),
     );
     align(&table)
 }
@@ -98,6 +109,12 @@ mod tests {
     fn nested_columns_and_plain_lists() {
         let rows = [json!({ "plan": { "name": "Pro" }, "tags": ["a", "b"] }), json!({ "plan": null, "tags": [] })];
         assert_eq!(list(&rows, &["plan.name", "tags"]), "PLAN.NAME  TAGS\nPro        a, b\n");
+    }
+
+    #[test]
+    fn a_column_inside_a_list() {
+        let rows = [json!({ "prices": [{ "lookup_key": "a" }, { "lookup_key": null }, { "lookup_key": "b" }] })];
+        assert_eq!(list(&rows, &["prices.lookup_key"]), "PRICES.LOOKUP_KEY\na, b");
     }
 
     #[test]
