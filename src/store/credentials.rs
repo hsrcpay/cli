@@ -36,7 +36,7 @@ impl Keychain {
 }
 
 /// keyring errors carry no secret for the calls made here.
-fn unavailable(error: keyring::Error) -> CliError {
+pub(super) fn unavailable(error: keyring::Error) -> CliError {
     // `NoDefaultStore` hides why the store could not be set up.
     let why = match (&error, keyring::Entry::store_status()) {
         (keyring::Error::NoDefaultStore, Err(cause)) => cause.to_string(),
