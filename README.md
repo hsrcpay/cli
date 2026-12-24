@@ -164,3 +164,7 @@ cargo fmt --check
 - Published binaries and package registry installs.
 - Commands for the operations listed in `src/api/catalog/left_out.rs`, such as members, account transfers and card
   payments.
+
+## License
+
+[HSRCPAY API Client License](LICENSE).

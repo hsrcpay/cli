@@ -6,6 +6,7 @@ rust-version = "1.89"
 description = "Command line tool for HSRCPay"
 repository = "https://github.com/hsrcpay/cli"
 homepage = "https://hsrcpay.com"
+license-file = "LICENSE"
 publish = false
 
 [[bin]]
