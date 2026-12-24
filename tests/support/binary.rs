@@ -1,4 +1,4 @@
-//! Runs the real `hsrcpay` with its own config folder and checks that no output carries a secret.
+//! Runs the real `hsrcpay` (or `hpy`) with its own config folder and checks that no output carries a secret.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -50,7 +50,11 @@ impl Machine {
     }
 
     pub fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_hsrcpay"));
+        self.command_of(env!("CARGO_BIN_EXE_hsrcpay"), args)
+    }
+
+    pub fn command_of(&self, program: &str, args: &[&str]) -> Command {
+        let mut command = Command::new(program);
         command.args(args);
         for name in ["HSRCPAY_API_KEY", "HSRCPAY_ACCOUNT", "HSRCPAY_WEBHOOK_SECRET", "COMPLETE"] {
             command.env_remove(name);

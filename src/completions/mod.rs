@@ -1,6 +1,7 @@
 //! Tab completion in the shell profile.
 
 pub mod block;
+pub mod names;
 pub mod shell;
 
 use std::path::{Path, PathBuf};
