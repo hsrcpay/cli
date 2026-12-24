@@ -45,7 +45,7 @@ impl Payload for reqwest::Response {
 }
 
 pub(super) enum Refusal {
-    Api(ApiError),
+    Api(Box<ApiError>),
     /// Ends the call as it is.
     Fatal(Box<CliError>),
 }
@@ -61,7 +61,7 @@ pub(super) struct Failed {
     failure: Failure,
     retry_after: Option<Duration>,
     /// The API's refusal, or why there was none.
-    outcome: Result<ApiError, String>,
+    outcome: Result<Box<ApiError>, String>,
 }
 
 impl ApiClient {
@@ -124,7 +124,7 @@ impl ApiClient {
         let bytes = response.bytes().await.map_err(no_answer)?;
         let mut error = ApiError::parse(status, &parse_body(&bytes));
         error.retry_after = retry_after.map(|after| after.as_secs());
-        Err(Failed { failure: Failure::Status(status), retry_after, outcome: Ok(error) })
+        Err(Failed { failure: Failure::Status(status), retry_after, outcome: Ok(Box::new(error)) })
     }
 }
 
