@@ -1,5 +1,6 @@
-# Sends a published release to the package stores. A store gets nothing until its variable is "true"
-# (docs/distribution.md). Every job may be run again.
+# Sends a published release to the package stores. release.yml starts it by dispatch; a release that a person
+# publishes starts it too. A store gets nothing until its variable is "true" (docs/distribution.md). Every job may
+# be run again.
 name: Publish
 
 on:

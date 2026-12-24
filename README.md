@@ -178,11 +178,12 @@ cargo fmt --check
 
 ## Release
 
-1. Set `version` in `Cargo.toml`, run `cargo check` so that `Cargo.lock` follows, and commit both.
-2. Push the tag `v<version>`.
-3. CI builds the binaries, the `.deb` and `.rpm` files and `install.sh`, and makes a draft release on GitHub. A person
-   publishes it.
-4. Publishing the release sends it to the stores that are turned on. Prereleases go to no store.
+1. Merge changes into `main` with [Conventional Commits](https://www.conventionalcommits.org): `fix:` makes a patch,
+   `feat:` a minor, and below 1.0.0 a breaking change makes a minor too.
+2. release-please keeps a release pull request with the version and `CHANGELOG.md`; do not edit either by hand. Merge
+   it.
+3. CI makes the tag, builds the binaries, the `.deb` and `.rpm` files and `install.sh`, publishes the release on
+   GitHub and sends it to the stores that are turned on. Prereleases go to no store.
    See [distribution](docs/distribution.md).
 
 ## Not built

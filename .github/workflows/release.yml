@@ -1,4 +1,5 @@
-# Builds the binaries of a version tag and puts them into a DRAFT release. A person publishes it.
+# Builds the binaries of a version tag, puts them into its release, publishes it and starts publish.yml.
+# release-please.yml starts it by dispatch; a tag pushed by a person starts it too.
 name: Release
 
 on:
@@ -133,14 +134,15 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  draft:
-    name: Draft release
+  release:
+    name: Publish release
     if: github.ref_type == 'tag'
     needs: [build, packages]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
+      actions: write # to start publish.yml
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -152,10 +154,36 @@ jobs:
           # GitHub turns the ~ of a prerelease package name into a dot.
           for file in *~*; do if [ -e "$file" ]; then mv "$file" "${file//\~/.}"; fi; done
           sha256sum hsrcpay* install.sh > SHA256SUMS
+      # A draft of the tag is there when release-please made it, or when an earlier run stopped half way.
       - name: Upload to a draft release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          case "$GITHUB_REF_NAME" in *-*) kind=(--prerelease) ;; *) kind=() ;; esac
-          gh release create "$GITHUB_REF_NAME" --draft "${kind[@]}" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes dist/*
+          tag="$GITHUB_REF_NAME"
+          if draft="$(gh release view "$tag" --json isDraft --jq .isDraft 2>"$RUNNER_TEMP/error")"; then
+            if [ "$draft" != true ]; then
+              echo "::error::Release $tag is published: its files never change. For the stores: gh workflow run publish.yml -f tag=$tag"
+              exit 1
+            fi
+            gh release upload "$tag" --clobber dist/*
+          elif grep -q 'release not found' "$RUNNER_TEMP/error"; then
+            case "$tag" in *-*) kind=(--prerelease) ;; *) kind=() ;; esac
+            gh release create "$tag" --draft "${kind[@]}" --verify-tag --title "$tag" --generate-notes dist/*
+          else
+            cat "$RUNNER_TEMP/error" >&2
+            exit 1
+          fi
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          case "$GITHUB_REF_NAME" in *-*) kind=(--prerelease) ;; *) kind=(--latest) ;; esac
+          gh release edit "$GITHUB_REF_NAME" --draft=false "${kind[@]}"
+      # A release published with GITHUB_TOKEN sends no event, so publish.yml is started here, on the default branch.
+      - name: Send it to the stores
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run publish.yml -f tag="$GITHUB_REF_NAME"
