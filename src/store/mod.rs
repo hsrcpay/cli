@@ -3,6 +3,7 @@
 pub mod config;
 pub mod credentials;
 pub mod fs;
+pub mod webhook_secrets;
 
 use crate::error::CliError;
 

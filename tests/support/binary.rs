@@ -52,7 +52,7 @@ impl Machine {
     pub fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_hsrcpay"));
         command.args(args);
-        for name in ["HSRCPAY_API_KEY", "HSRCPAY_ACCOUNT", "COMPLETE"] {
+        for name in ["HSRCPAY_API_KEY", "HSRCPAY_ACCOUNT", "HSRCPAY_WEBHOOK_SECRET", "COMPLETE"] {
             command.env_remove(name);
         }
         for name in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"] {

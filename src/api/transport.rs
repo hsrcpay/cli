@@ -1,5 +1,6 @@
 //! One request on the wire: the headers, the retries and what a failure says.
 
+use std::future::Future;
 use std::time::Duration;
 
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue, RETRY_AFTER};
@@ -16,12 +17,31 @@ const IDEMPOTENCY_HEADER: &str = "Idempotency-Key";
 
 /// One request as it goes over the wire; every repeat is byte for byte the same.
 pub(super) struct Wire {
+    pub http: reqwest::Client,
     pub method: Method,
     pub url: Url,
     pub body: Option<Vec<u8>>,
     /// Of the body.
     pub content_type: String,
     pub idempotency_key: Option<String>,
+}
+
+/// What a successful answer is handed back as.
+pub(super) trait Payload: Sized {
+    fn read(response: reqwest::Response) -> impl Future<Output = reqwest::Result<Self>>;
+}
+
+impl Payload for Vec<u8> {
+    async fn read(response: reqwest::Response) -> reqwest::Result<Self> {
+        Ok(response.bytes().await?.to_vec())
+    }
+}
+
+/// A stream, which the caller reads.
+impl Payload for reqwest::Response {
+    async fn read(response: reqwest::Response) -> reqwest::Result<Self> {
+        Ok(response)
+    }
 }
 
 pub(super) enum Refusal {
@@ -45,8 +65,8 @@ pub(super) struct Failed {
 }
 
 impl ApiClient {
-    /// Sends with the retries of [`delay`] and gives the body of a successful answer.
-    pub(super) async fn send(&self, wire: &Wire, token: &Secret) -> Result<Vec<u8>, Refusal> {
+    /// Sends with the retries of [`delay`] and gives a successful answer.
+    pub(super) async fn send<P: Payload>(&self, wire: &Wire, token: &Secret) -> Result<P, Refusal> {
         let mut authorization = HeaderValue::from_str(&format!("Bearer {}", token.expose())).map_err(|_| {
             CliError::failed("invalid_credential", "The credential has characters a header cannot carry")
         })?;
@@ -78,8 +98,8 @@ impl ApiClient {
         })
     }
 
-    async fn attempt(&self, wire: &Wire, authorization: HeaderValue) -> Result<Vec<u8>, Failed> {
-        let mut builder = self.http.request(wire.method.clone(), wire.url.clone()).header(AUTHORIZATION, authorization);
+    async fn attempt<P: Payload>(&self, wire: &Wire, authorization: HeaderValue) -> Result<P, Failed> {
+        let mut builder = wire.http.request(wire.method.clone(), wire.url.clone()).header(AUTHORIZATION, authorization);
         if let Some(key) = &wire.idempotency_key {
             builder = builder.header(IDEMPOTENCY_HEADER, key);
         }
@@ -98,10 +118,10 @@ impl ApiClient {
             .get(RETRY_AFTER)
             .and_then(|value| value.to_str().ok()?.trim().parse().ok())
             .map(Duration::from_secs);
-        let bytes = response.bytes().await.map_err(no_answer)?;
         if (200..300).contains(&status) {
-            return Ok(bytes.to_vec());
+            return P::read(response).await.map_err(no_answer);
         }
+        let bytes = response.bytes().await.map_err(no_answer)?;
         let error = ApiError::parse(status, &parse_body(&bytes));
         Err(Failed { failure: Failure::Status(status), retry_after, outcome: Ok(error) })
     }

@@ -10,6 +10,8 @@ pub struct Env {
     pub account: Option<String>,
     pub api_url: Option<String>,
     pub config_dir: Option<PathBuf>,
+    /// Signs the events `webhooks listen` forwards.
+    pub webhook_secret: Option<Secret>,
 }
 
 impl Env {
@@ -23,6 +25,7 @@ impl Env {
             account: text("HSRCPAY_ACCOUNT"),
             api_url: text("HSRCPAY_API_URL"),
             config_dir: std::env::var_os("HSRCPAY_CONFIG_DIR").filter(|v| !v.is_empty()).map(PathBuf::from),
+            webhook_secret: text("HSRCPAY_WEBHOOK_SECRET").map(Secret::new),
         }
     }
 }

@@ -10,7 +10,7 @@ use serde_json::Value;
 use super::answer::{Answer, ApiError};
 use super::form::Form;
 use super::pending::{POLL, Pending};
-use super::transport::{Refusal, Wire, parse_body};
+use super::transport::{Payload, Refusal, Wire, parse_body};
 use super::url::ApiUrl;
 use super::{guard, links};
 use crate::accounts::is_sandbox_id;
@@ -72,18 +72,28 @@ const API_VERSION: &str = "2026-12-19";
 
 /// The HTTP client of every request: no redirects, so credentials stay on the address they were meant for.
 pub fn http_client(api: &ApiUrl) -> Result<reqwest::Client, CliError> {
+    finish(client_builder(api).timeout(Duration::from_secs(60)))
+}
+
+/// A stream stays open for minutes, so only silence ends it; heartbeats come every 15 seconds.
+const STREAM_SILENCE: Duration = Duration::from_secs(45);
+
+fn client_builder(api: &ApiUrl) -> reqwest::ClientBuilder {
     let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
     let version = (HeaderName::from_static("hsrcpay-version"), HeaderValue::from_static(API_VERSION));
     let mut builder = reqwest::Client::builder()
         .default_headers(HeaderMap::from_iter([version]))
         .user_agent(format!("hsrcpay-cli/{} ({os}; {arch})", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(60))
         .redirect(reqwest::redirect::Policy::none());
     // A proxy would see plain http.
     if api.loopback() {
         builder = builder.no_proxy();
     }
+    builder
+}
+
+fn finish(builder: reqwest::ClientBuilder) -> Result<reqwest::Client, CliError> {
     builder.build().map_err(|error| CliError::failed("tls_unavailable", format!("Cannot set up HTTPS: {error}")))
 }
 
@@ -96,23 +106,36 @@ impl ApiClient {
     /// Sends `request` with everything around it: the confirmation of a live write, retries, token refresh, and the
     /// wait for an approval or a permission.
     pub async fn call(&self, request: Request) -> Result<Answer, CliError> {
-        let bytes = self.run(request, None).await?;
+        let bytes: Vec<u8> = self.run(request, None, self.http.clone()).await?;
         Ok(Answer { body: parse_body(&bytes) })
     }
 
     /// Like [`Self::call`] with a `multipart/form-data` body in place of the JSON one.
     pub async fn upload(&self, request: Request, form: &Form) -> Result<Answer, CliError> {
-        let bytes = self.run(request, Some(form.encode(&random_token()?))).await?;
+        let encoded = Some(form.encode(&random_token()?));
+        let bytes: Vec<u8> = self.run(request, encoded, self.http.clone()).await?;
         Ok(Answer { body: parse_body(&bytes) })
     }
 
     /// Like [`Self::call`] for an answer that is a file.
     pub async fn download(&self, request: Request) -> Result<Vec<u8>, CliError> {
-        self.run(request, None).await
+        self.run(request, None, self.http.clone()).await
+    }
+
+    /// Like [`Self::call`] for server-sent events: the open answer, which the caller reads. It has no total timeout
+    /// and fails after [`STREAM_SILENCE`] without a byte.
+    pub async fn stream(&self, request: Request) -> Result<reqwest::Response, CliError> {
+        let http = finish(client_builder(&self.api).read_timeout(STREAM_SILENCE))?;
+        self.run(request, None, http).await
     }
 
     /// `encoded` is a body that is not the request's JSON: its content type and bytes.
-    async fn run(&self, request: Request, encoded: Option<(String, Vec<u8>)>) -> Result<Vec<u8>, CliError> {
+    async fn run<P: Payload>(
+        &self,
+        request: Request,
+        encoded: Option<(String, Vec<u8>)>,
+        http: reqwest::Client,
+    ) -> Result<P, CliError> {
         let url = self.api.join(&request.target)?;
         if let Some(key) = &request.idempotency_key
             && !valid_idempotency_key(key)
@@ -135,7 +158,7 @@ impl ApiClient {
             }
             (None, None) => ("application/json".to_owned(), None),
         };
-        let wire = Wire { method: request.method, url, body, content_type, idempotency_key };
+        let wire = Wire { http, method: request.method, url, body, content_type, idempotency_key };
 
         match self.send_authorized(&wire).await {
             Ok(answer) => Ok(answer),
@@ -207,7 +230,7 @@ impl ApiClient {
     }
 
     /// Adds the credential; with a sign-in a 401 is answered by one refresh.
-    async fn send_authorized(&self, wire: &Wire) -> Result<Vec<u8>, Refusal> {
+    async fn send_authorized<P: Payload>(&self, wire: &Wire) -> Result<P, Refusal> {
         match &self.auth {
             Auth::Key(key) => self.send(wire, key).await,
             Auth::Login(tokens) => {
@@ -224,7 +247,7 @@ impl ApiClient {
     }
 
     /// Without a terminal: exit 3 with the link. With one: show the link and send the same request until it passes.
-    async fn wait(&self, wire: &Wire, mut pending: Pending) -> Result<Vec<u8>, CliError> {
+    async fn wait<P: Payload>(&self, wire: &Wire, mut pending: Pending) -> Result<P, CliError> {
         if !self.terminal.interactive() {
             return Err(pending.refusal("to decide, then run the same command again."));
         }
