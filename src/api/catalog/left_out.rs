@@ -17,11 +17,7 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ("getV1PublicInvoicesByToken", PUBLIC),
     ("payInvoiceByToken", PUBLIC),
     ("getV1One-time-linksById", PUBLIC),
-    ("createOAuthAuthorization", OAUTH),
-    ("createOAuthToken", OAUTH),
-    ("revokeOAuthToken", OAUTH),
-    ("getOAuthClient", OAUTH),
-    ("getOAuthInstallation", OAUTH),
+    ("getOAuthConnection", OAUTH),
     ("verifyStepUp", "a step of the dashboard"),
     ("streamCheckoutSessionEventsByToken", STREAM),
     ("streamPaymentEvents", STREAM),
@@ -46,15 +42,15 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
     ("createAccountMembership", DASHBOARD),
     ("updateAccountMembership", DASHBOARD),
     ("deleteAccountMembership", DASHBOARD),
-    ("listAccountInstallations", DASHBOARD),
-    ("updateAccountInstallation", DASHBOARD),
-    ("revokeAccountInstallation", DASHBOARD),
+    ("listAccountRequirements", DASHBOARD),
+    ("getAccountRequirement", DASHBOARD),
+    ("submitAccountRequirement", DASHBOARD),
+    ("uploadAccountRequirementDocument", DASHBOARD),
 ];
 
 /// Operations a hand written command calls.
 pub const HAND_WRITTEN: &[(&str, &str)] = &[
     ("listAccounts", "accounts list"),
     ("getAccount", "accounts get"),
-    // Not in the catalog while the document says it is not available yet.
     ("streamWebhookEvents", "webhooks listen"),
 ];
