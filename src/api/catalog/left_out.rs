@@ -49,8 +49,5 @@ pub const LEFT_OUT: &[(&str, &str)] = &[
 ];
 
 /// Operations a hand written command calls.
-pub const HAND_WRITTEN: &[(&str, &str)] = &[
-    ("listAccounts", "accounts list"),
-    ("getAccount", "accounts get"),
-    ("streamWebhookEvents", "webhooks listen"),
-];
+pub const HAND_WRITTEN: &[(&str, &str)] =
+    &[("listAccounts", "accounts list"), ("getAccount", "accounts get"), ("streamWebhookEvents", "webhooks listen")];
